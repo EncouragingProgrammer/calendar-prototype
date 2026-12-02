@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
+import urllib.parse
 
 from python_scraper.filters import classify_event_hybrid, extract_event_status
 from python_scraper.parsers import normalize_province_code
@@ -96,7 +97,7 @@ def serialize_raw_payload(raw, source_name=None, external_source_id=None):
         "title", "description", "start_time", "end_time", "location", "address",
         "municipality", "category", "categories", "source_name", "source_url",
         "external_source_id", "external_uid", "event_status", "rrule",
-        "photo_url", "contact_name", "virtual_url", "attendance_mode", "source_meta",
+        "photo_url", "image_url", "image", "contact_name", "virtual_url", "attendance_mode", "source_meta",
     )
     snapshot = {}
     for field in fields:
@@ -107,6 +108,52 @@ def serialize_raw_payload(raw, source_name=None, external_source_id=None):
     if external_source_id and "external_source_id" not in snapshot:
         snapshot["external_source_id"] = external_source_id
     return json.dumps(snapshot, ensure_ascii=False)[:50000]
+
+
+def _coerce_photo_candidate(value, source_url=None):
+    if isinstance(value, list):
+        for item in value:
+            resolved = _coerce_photo_candidate(item, source_url=source_url)
+            if resolved:
+                return resolved
+        return None
+    if isinstance(value, dict):
+        for key in ("url", "contentUrl", "src"):
+            if value.get(key):
+                resolved = _coerce_photo_candidate(value.get(key), source_url=source_url)
+                if resolved:
+                    return resolved
+        return None
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    if not trimmed or trimmed.lower().startswith(("data:", "javascript:", "mailto:")):
+        return None
+    if re.fullmatch(r"/uploads/[A-Za-z0-9._-]+", trimmed):
+        return trimmed
+    if trimmed.startswith("//"):
+        if source_url and source_url.lower().startswith(("http://", "https://")):
+            scheme = urllib.parse.urlparse(source_url).scheme or "https"
+            trimmed = f"{scheme}:{trimmed}"
+        else:
+            return None
+    elif not trimmed.lower().startswith(("http://", "https://")):
+        if source_url and source_url.lower().startswith(("http://", "https://")):
+            trimmed = urllib.parse.urljoin(source_url, trimmed)
+        else:
+            return None
+    parsed = urllib.parse.urlparse(trimmed)
+    if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
+        return trimmed[:2000]
+    return None
+
+
+def _resolve_photo_url(raw, source_url=None):
+    for key in ("photo_url", "image_url", "image", "thumbnail_url"):
+        resolved = _coerce_photo_candidate(raw.get(key), source_url=source_url)
+        if resolved:
+            return resolved
+    return None
 
 
 def normalize_event(raw, source_name, external_source_id=None, license_type="open_municipal_feed"):
@@ -141,9 +188,7 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
         attendance_mode = "online" if virtual_url and not address else "offline"
 
     province_code = normalize_province_code(raw.get("province_code"), default="SK")
-    photo_url = (raw.get("photo_url") or "").strip() or None
-    if photo_url and not photo_url.startswith(("http://", "https://")):
-        photo_url = None
+    photo_url = _resolve_photo_url(raw, source_url=raw_source_url)
     contact_name = (raw.get("contact_name") or "").strip() or None
     effective_license = raw.get("license_type") or license_type
 

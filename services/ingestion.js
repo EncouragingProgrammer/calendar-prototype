@@ -166,6 +166,58 @@ export function keepEvent(event, { allowPast = false, now = new Date() } = {}) {
   return [true, 'ok'];
 }
 
+function coerceIngestPhotoCandidate(candidate, sourceUrl) {
+  if (Array.isArray(candidate)) {
+    for (const item of candidate) {
+      const resolved = coerceIngestPhotoCandidate(item, sourceUrl);
+      if (resolved) return resolved;
+    }
+    return null;
+  }
+  if (candidate && typeof candidate === 'object') {
+    for (const key of ['url', 'contentUrl', 'src']) {
+      if (candidate[key]) {
+        const resolved = coerceIngestPhotoCandidate(candidate[key], sourceUrl);
+        if (resolved) return resolved;
+      }
+    }
+    return null;
+  }
+  if (typeof candidate !== 'string') return null;
+  const trimmed = candidate.trim();
+  if (!trimmed || /^(?:data:|javascript:|mailto:)/i.test(trimmed)) return null;
+  if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  let resolvedUrl = trimmed;
+  if (!/^https?:\/\//i.test(resolvedUrl)) {
+    if (resolvedUrl.startsWith('//') || !sourceUrl || !/^https?:\/\//i.test(String(sourceUrl).trim())) {
+      return null;
+    }
+    try {
+      resolvedUrl = new URL(resolvedUrl, String(sourceUrl).trim()).href;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(resolvedUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href.slice(0, 2000);
+  } catch {
+    return null;
+  }
+}
+
+export function extractIngestPhotoUrl(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  for (const field of ['photo_url', 'image_url', 'image', 'thumbnail_url']) {
+    const resolved = coerceIngestPhotoCandidate(raw[field], raw.source_url);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
 function prepareIngestedEvent(raw, sourceName) {
   const extracted = extractEventStatus(raw.title, raw.description, raw.event_status || raw.eventStatus);
   const classified = classifyCategoryWithMeta({ ...raw, title: extracted.title, source_name: sourceName });
@@ -181,13 +233,9 @@ function prepareIngestedEvent(raw, sourceName) {
     raw_payload_json: rawPayloadJson,
   };
   const event = validateEvent(prepared);
-  if (typeof raw.photo_url === 'string' && /^https?:\/\//i.test(raw.photo_url.trim())) {
-    try {
-      new URL(raw.photo_url.trim());
-      event.photo_url = raw.photo_url.trim().slice(0, 2000);
-    } catch {
-      // Ignore invalid external image URLs on automated ingest.
-    }
+  const resolvedPhotoUrl = extractIngestPhotoUrl(raw);
+  if (resolvedPhotoUrl) {
+    event.photo_url = resolvedPhotoUrl;
   }
   return event;
 }

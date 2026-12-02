@@ -393,6 +393,69 @@ try {
   db.prepare("DELETE FROM source_events WHERE source_id = 'https://estevan.ca/recreation/lifeguard-prep-long'").run();
   db.prepare("DELETE FROM events WHERE title = 'Long Description Policy Class'").run();
 
+  // Verify scraped event images render as thumbnails on /review.html and broken images hide cleanly
+  mkdirSync(process.env.UPLOAD_DIR, { recursive: true });
+  const reviewThumbBuf = await sharp({ create: { width: 224, height: 156, channels: 3, background: '#183d6b' } }).jpeg().toBuffer();
+  writeFileSync(join(process.env.UPLOAD_DIR, 'review-card-thumb.jpg'), reviewThumbBuf);
+  writeFileSync(join(process.env.UPLOAD_DIR, 'corrupt-broken-thumb.jpg'), Buffer.from('not-a-valid-jpeg-image'));
+  const reviewImgIngestRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Ingest-Key': 'browser-test-ingest-key',
+    },
+    body: JSON.stringify({
+      events: [
+        {
+          title: 'Scraped Event With Valid Thumbnail',
+          description: 'Scraped listing with local thumbnail.',
+          start_time: `${todayDate}T18:00`,
+          municipality: 'Estevan',
+          location: 'Affinity Place',
+          image_url: '/uploads/review-card-thumb.jpg',
+          source_name: 'Estevan Arts Council',
+          source_url: 'https://estevanartscouncil.org/events/valid-thumb',
+        },
+        {
+          title: 'Scraped Event With Broken Thumbnail',
+          description: 'Scraped listing whose remote image fails to decode.',
+          start_time: `${todayDate}T18:30`,
+          municipality: 'Estevan',
+          location: 'Affinity Place',
+          photo_url: '/uploads/corrupt-broken-thumb.jpg',
+          source_name: 'Estevan Arts Council',
+          source_url: 'https://estevanartscouncil.org/events/broken-thumb',
+        },
+      ],
+    }),
+  });
+  assert.equal(reviewImgIngestRes.status, 200);
+  await page.reload();
+
+  const validThumbCard = page.locator('#queue article.review-card')
+    .filter({ has: page.getByRole('heading', { name: 'Scraped Event With Valid Thumbnail' }) });
+  await validThumbCard.waitFor({ state: 'visible' });
+  const validThumbImg = validThumbCard.locator('a.review-card-thumb-link img.review-card-thumb');
+  await validThumbImg.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => {
+    const img = document.querySelector('#queue img.review-card-thumb[src="/uploads/review-card-thumb.jpg"]');
+    return Boolean(img && img.complete && img.naturalWidth > 0);
+  });
+  assert.equal(await validThumbCard.locator('a.review-card-thumb-link').getAttribute('target'), '_blank');
+  assert.equal(await validThumbCard.locator('a.review-card-thumb-link').getAttribute('rel'), 'noopener noreferrer');
+
+  const brokenThumbCard = page.locator('#queue article.review-card')
+    .filter({ has: page.getByRole('heading', { name: 'Scraped Event With Broken Thumbnail' }) });
+  await brokenThumbCard.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => !document.querySelector('#queue img.review-card-thumb[src="/uploads/corrupt-broken-thumb.jpg"]'));
+  assert.equal(await brokenThumbCard.locator('.review-card-thumb-link').count(), 0);
+  assert.equal(await page.locator('#queue [style]').count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  db.prepare("DELETE FROM source_events WHERE source_id IN ('https://estevanartscouncil.org/events/valid-thumb', 'https://estevanartscouncil.org/events/broken-thumb')").run();
+  db.prepare("DELETE FROM events WHERE title IN ('Scraped Event With Valid Thumbnail', 'Scraped Event With Broken Thumbnail')").run();
+  await page.reload();
+
   // Verify collector running state & pixelated matrix animation inside #run-collector-btn across navigation/reload
   assert.equal(await page.locator('#collector-vortex').count(), 0, 'Standalone swirl indicator should be removed');
   const idleBtnBox = await page.locator('#run-collector-btn').boundingBox();

@@ -316,14 +316,60 @@ def _extract_location(loc):
     }
 
 
-def _extract_image_url(image_val):
+_SPACER_IMAGE_RE = re.compile(
+    r"(?:^|[/_-])(?:spacer|pixel|blank|transparent|1x1)(?:\.[a-z0-9]+)?$",
+    re.IGNORECASE,
+)
+_IMAGE_EXT_RE = re.compile(r"\.(?:jpe?g|png|webp|gif|avif|svg)(?:$|[?#])", re.IGNORECASE)
+
+
+def _extract_image_url(image_val, base_url=None):
     if isinstance(image_val, list):
-        image_val = image_val[0] if image_val else None
+        for item in image_val:
+            resolved = _extract_image_url(item, base_url=base_url)
+            if resolved:
+                return resolved
+        return None
     if isinstance(image_val, dict):
-        image_val = image_val.get("url") or image_val.get("contentUrl")
-    if isinstance(image_val, str) and image_val.strip().startswith(("http://", "https://")):
-        return image_val.strip()
-    return None
+        for key in ("url", "contentUrl", "src"):
+            if image_val.get(key):
+                resolved = _extract_image_url(image_val.get(key), base_url=base_url)
+                if resolved:
+                    return resolved
+        sizes = image_val.get("sizes")
+        if isinstance(sizes, dict):
+            for preferred in ("large", "medium_large", "medium", "thumbnail", "full"):
+                if preferred in sizes:
+                    resolved = _extract_image_url(sizes.get(preferred), base_url=base_url)
+                    if resolved:
+                        return resolved
+            for val in sizes.values():
+                resolved = _extract_image_url(val, base_url=base_url)
+                if resolved:
+                    return resolved
+        return None
+    if not isinstance(image_val, str):
+        return None
+    candidate = image_val.strip()
+    if not candidate or candidate.lower().startswith(("data:", "javascript:", "mailto:")):
+        return None
+    if candidate.startswith("//"):
+        if base_url and base_url.lower().startswith(("http://", "https://")):
+            scheme = urllib.parse.urlparse(base_url).scheme or "https"
+            candidate = f"{scheme}:{candidate}"
+        else:
+            return None
+    elif not candidate.lower().startswith(("http://", "https://")):
+        if base_url and base_url.lower().startswith(("http://", "https://")):
+            candidate = urllib.parse.urljoin(base_url, candidate)
+        else:
+            return None
+    parsed = urllib.parse.urlparse(candidate)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return None
+    if _SPACER_IMAGE_RE.search(parsed.path or ""):
+        return None
+    return candidate[:2000]
 
 
 def _extract_organizer_name(org_val):
@@ -405,7 +451,7 @@ def parse_jsonld_events(html_text, default_source_url):
                     "category": raw_categories[0] if raw_categories else None,
                     "categories": raw_categories,
                     "event_status": _map_schema_status(node.get("eventStatus")),
-                    "photo_url": _extract_image_url(node.get("image")),
+                    "photo_url": _extract_image_url(node.get("image"), base_url=node.get("url") or default_source_url),
                     "contact_name": _extract_organizer_name(node.get("organizer")),
                     "source_url": node.get("url") or default_source_url,
                     "external_uid": node.get("identifier") or node.get("@id") or node.get("url"),
@@ -479,7 +525,7 @@ def parse_tribe_json_events(json_text, default_source_url):
                 "virtual_url": virtual_url,
                 "category": cat_name,
                 "categories": raw_categories,
-                "photo_url": _extract_image_url(item.get("image")),
+                "photo_url": _extract_image_url(item.get("image"), base_url=item.get("url") or default_source_url),
                 "contact_name": _extract_organizer_name(item.get("organizer")),
                 "source_url": item.get("url") or default_source_url,
                 "external_uid": str(item.get("global_id") or item.get("id") or item.get("url") or ""),
@@ -550,6 +596,7 @@ def parse_ics_events(ics_text, default_source_url):
                         "categories": categories,
                         "event_status": _map_schema_status(current.get("STATUS")),
                         "rrule": current.get("RRULE"),
+                        "photo_url": current.get("IMAGE_URL"),
                         "source_url": current.get("URL") or default_source_url,
                         "external_uid": current.get("UID"),
                     }
@@ -577,6 +624,17 @@ def parse_ics_events(ics_text, default_source_url):
             current[prop] = _unescape_ics_text(value).strip()
         elif prop in {"UID", "URL", "STATUS", "RRULE"}:
             current[prop] = value.strip()
+        elif prop == "IMAGE":
+            img_url = _extract_image_url(value.strip(), base_url=current.get("URL") or default_source_url)
+            if img_url and not current.get("IMAGE_URL"):
+                current["IMAGE_URL"] = img_url
+        elif prop == "ATTACH":
+            fmt = params.get("FMTTYPE", "").lower()
+            raw_attach = value.strip()
+            if fmt.startswith("image/") or _IMAGE_EXT_RE.search(raw_attach):
+                img_url = _extract_image_url(raw_attach, base_url=current.get("URL") or default_source_url)
+                if img_url and not current.get("IMAGE_URL"):
+                    current["IMAGE_URL"] = img_url
 
     return events
 
@@ -920,6 +978,7 @@ class _HtmlWidgetExtractor(HTMLParser):
                 "depth": 1,
                 "segments": [],
                 "href": None,
+                "photo_url": None,
                 "date_attr": attr_map.get("data-date", "").strip() or None,
                 "has_child_card": False,
                 "role_stack": [],
@@ -936,6 +995,19 @@ class _HtmlWidgetExtractor(HTMLParser):
                 href = attr_map.get("href", "").strip()
                 if href and not href.startswith(("#", "javascript:", "mailto:")):
                     card["href"] = urllib.parse.urljoin(self.base_url, href)
+            if tag_lower == "img" and not card["photo_url"]:
+                srcset = (attr_map.get("srcset") or attr_map.get("data-srcset") or "").strip()
+                srcset_first = srcset.split(",")[0].strip().split()[0] if srcset else ""
+                for img_attr in (
+                    attr_map.get("src"),
+                    attr_map.get("data-src"),
+                    attr_map.get("data-lazy-src"),
+                    srcset_first,
+                ):
+                    resolved_img = _extract_image_url(img_attr, base_url=self.base_url)
+                    if resolved_img:
+                        card["photo_url"] = resolved_img
+                        break
             if tag_lower == "time" and attr_map.get("datetime"):
                 card["segments"].append(("datetime", attr_map["datetime"].strip()))
             if attr_map.get("data-date"):
@@ -1091,7 +1163,7 @@ def parse_html_calendar_widgets(
     events = []
     seen = set()
 
-    def add_candidate(title, date_iso, start_clock, end_clock, location=None, municipality=None, description=None, source_url=None):
+    def add_candidate(title, date_iso, start_clock, end_clock, location=None, municipality=None, description=None, source_url=None, photo_url=None):
         clean_title, split_loc = _split_trailing_at_venue(_clean_extracted_title(title))
         resolved_loc = clean_html_text(location) or split_loc
         if not clean_title or len(clean_title) < 3:
@@ -1116,6 +1188,7 @@ def parse_html_calendar_widgets(
             "location": resolved_loc,
             "municipality": clean_html_text(municipality) or extract_municipality(None, resolved_loc, description),
             "province_code": "SK",
+            "photo_url": photo_url,
             "source_url": source_url or default_source_url,
             "external_uid": f"html-widget-{digest}",
             "source_meta": {"extraction_layer": "html_widget"},
@@ -1269,6 +1342,7 @@ def parse_html_calendar_widgets(
                     municipality=municipality,
                     description=" — ".join(desc_parts) if desc_parts else full_text,
                     source_url=card["href"] or default_source_url,
+                    photo_url=card.get("photo_url"),
                 )
 
     return events

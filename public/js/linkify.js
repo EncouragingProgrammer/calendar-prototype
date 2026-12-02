@@ -89,7 +89,53 @@
     return out.join('');
   }
 
+  function coerceSafeImageCandidate(candidate) {
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) {
+        const resolved = coerceSafeImageCandidate(item);
+        if (resolved) return resolved;
+      }
+      return '';
+    }
+    if (candidate && typeof candidate === 'object') {
+      for (const key of ['url', 'contentUrl', 'src']) {
+        if (candidate[key]) {
+          const resolved = coerceSafeImageCandidate(candidate[key]);
+          if (resolved) return resolved;
+        }
+      }
+      return '';
+    }
+    if (typeof candidate !== 'string') return '';
+    const trimmed = candidate.trim();
+    if (!trimmed || /^(?:data:|javascript:|mailto:)/i.test(trimmed)) return '';
+    if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(trimmed)) {
+      return trimmed;
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return parsed.href;
+        }
+      } catch {
+        return '';
+      }
+    }
+    return '';
+  }
+
+  function resolveSafeImageUrl(event) {
+    if (!event || typeof event !== 'object') return '';
+    for (const field of ['photo_url', 'image_url', 'image', 'thumbnail_url']) {
+      const resolved = coerceSafeImageCandidate(event[field]);
+      if (resolved) return resolved;
+    }
+    return '';
+  }
+
   globalThis.CalendarLinks = {
     renderLinkedText,
+    resolveSafeImageUrl,
   };
 })();

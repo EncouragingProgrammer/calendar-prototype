@@ -208,6 +208,7 @@ function renderQueue() {
     if (event.event_status && event.event_status !== 'scheduled') metaSegments.push(esc(`Status: ${event.event_status}`));
     const dupMatches = Array.isArray(event.duplicate_matches) ? event.duplicate_matches : [];
     const checkedAttr = selectedIds.has(event.id) ? ' checked' : '';
+    const thumbUrl = window.CalendarLinks?.resolveSafeImageUrl ? window.CalendarLinks.resolveSafeImageUrl(event) : '';
 
     return `
     <article class="card review-card">
@@ -218,6 +219,7 @@ function renderQueue() {
           <p class="review-card-datetime">${esc(formattedDateTime)}</p>
           ${metaSegments.length ? `<p class="meta review-card-meta">${metaSegments.join(' · ')}</p>` : ''}
         </div>
+        ${thumbUrl ? `<a class="review-card-thumb-link" href="${esc(thumbUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open image for ${esc(event.title)}"><img class="review-card-thumb" src="${esc(thumbUrl)}" alt="" loading="lazy" decoding="async" /></a>` : ''}
       </div>
       ${renderProvenance(event)}
       ${renderDescription(event)}
@@ -456,6 +458,14 @@ queue.addEventListener('change', event => {
   else selectedIds.delete(id);
   syncBulkControls();
 });
+
+queue.addEventListener('error', event => {
+  const img = event.target;
+  if (!img || img.tagName !== 'IMG' || !img.classList?.contains('review-card-thumb')) return;
+  const wrapper = img.closest('.review-card-thumb-link');
+  if (wrapper) wrapper.remove();
+  else img.remove();
+}, true);
 
 async function runBulkReview(targetStatus, label) {
   const ids = [...selectedIds];

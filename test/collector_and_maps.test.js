@@ -14,6 +14,8 @@ const testDbDir = mkdtempSync(join(tmpdir(), 'collector-maps-db-'));
 process.env.DATABASE_PATH = join(testDbDir, 'test.db');
 const { db, initDb } = await import('../db.js');
 const { createCollectorRunner } = await import('../services/collectorService.js');
+const { ingestBatch } = await import('../services/ingestion.js');
+const { getEvent } = await import('../repositories/eventRepository.js');
 
 after(() => {
   db.close();
@@ -356,4 +358,120 @@ test('CalendarLinks renders clickable HTTP(S) links cleanly while escaping non-H
   assert.doesNotMatch(xssAttempt, /<a\b/);
   assert.doesNotMatch(xssAttempt, /<script>/);
   assert.match(xssAttempt, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+});
+
+test('scraped event images are extracted, preserved through normalization/ingest, and resolved safely for review thumbnails', async () => {
+  const source = readFileSync(join(repoRoot, 'public', 'js', 'linkify.js'), 'utf8');
+  const ctx = { globalThis: {}, URL };
+  vm.runInNewContext(source, ctx);
+  const { resolveSafeImageUrl } = ctx.globalThis.CalendarLinks;
+
+  // 1. UI helper checks all image fields and rejects unsafe URLs
+  assert.equal(resolveSafeImageUrl({ photo_url: 'https://example.org/a.jpg' }), 'https://example.org/a.jpg');
+  assert.equal(resolveSafeImageUrl({ image_url: '/uploads/0123456789abcdef.jpg' }), '/uploads/0123456789abcdef.jpg');
+  assert.equal(resolveSafeImageUrl({ image: [{ url: 'http://example.org/b.png' }] }), 'http://example.org/b.png');
+  assert.equal(resolveSafeImageUrl({ thumbnail_url: 'https://example.org/c.webp' }), 'https://example.org/c.webp');
+  assert.equal(resolveSafeImageUrl({ photo_url: 'javascript:alert(1)' }), '');
+  assert.equal(resolveSafeImageUrl({ image_url: 'data:image/png;base64,AAAA' }), '');
+  assert.equal(resolveSafeImageUrl({ image: '//evil.example/x.jpg' }), '');
+  assert.equal(resolveSafeImageUrl({}), '');
+
+  // 2. Python parsers (JSON-LD relative image, HTML card lazy img, .ics IMAGE) & normalizer preserve valid images
+  const pyCheck = `
+import json
+from python_scraper.normalizer import normalize_event
+from python_scraper.parsers import parse_html_calendar_widgets, parse_ics_events, parse_jsonld_events
+
+jsonld_html = '''
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Event","name":"Estevan Poster Show",
+ "startDate":"2028-07-10T18:00","url":"https://estevan.ca/events/poster-show",
+ "image":["/media/spacer.gif","/media/poster-hero.jpg"],
+ "location":{"@type":"Place","name":"Affinity Place"}}
+</script>
+'''
+jsonld_evs = parse_jsonld_events(jsonld_html, "https://estevan.ca/events/")
+assert len(jsonld_evs) == 1
+assert jsonld_evs[0]["photo_url"] == "https://estevan.ca/media/poster-hero.jpg", jsonld_evs[0]
+
+widget_html = '''
+<article class="event-card">
+  <img data-src="/uploads/2028/card-flyer.png" alt="" />
+  <h3><a href="/events/card-flyer">Library Maker Night</a></h3>
+  <time datetime="2028-07-15T19:00">July 15, 2028 7:00 PM</time>
+  <span class="venue">Estevan Public Library</span>
+</article>
+'''
+widget_evs = parse_html_calendar_widgets(widget_html, "https://estevan.ca/events/", drop_past=False)
+assert len(widget_evs) == 1
+assert widget_evs[0]["photo_url"] == "https://estevan.ca/uploads/2028/card-flyer.png", widget_evs[0]
+
+ics_text = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:ics-img-2028
+DTSTART:20280720T180000
+SUMMARY:Carlyle Summer Concert
+IMAGE:/assets/concert.webp
+URL:https://carlyle.example.org/events/concert
+END:VEVENT
+END:VCALENDAR"""
+ics_evs = parse_ics_events(ics_text, "https://carlyle.example.org/events.ics")
+assert len(ics_evs) == 1
+assert ics_evs[0]["photo_url"] == "https://carlyle.example.org/assets/concert.webp", ics_evs[0]
+
+norm_alias = normalize_event({
+    "title": "Alias Image Event",
+    "start_time": "2028-08-01T18:00",
+    "municipality": "Estevan",
+    "image": {"url": "/images/alias.jpg"},
+    "source_url": "https://tourismestevan.ca/events/alias",
+}, source_name="Tourism Estevan")
+assert norm_alias["photo_url"] == "https://tourismestevan.ca/images/alias.jpg", norm_alias
+
+norm_uploads = normalize_event({
+    "title": "Upload Image Event",
+    "start_time": "2028-08-02T18:00",
+    "municipality": "Estevan",
+    "image_url": "/uploads/abc123.jpg",
+    "source_url": "https://tourismestevan.ca/events/upload",
+}, source_name="Tourism Estevan")
+assert norm_uploads["photo_url"] == "/uploads/abc123.jpg", norm_uploads
+print("ok")
+`;
+  const { stdout } = await execFileAsync('python', ['-c', pyCheck], { cwd: repoRoot, encoding: 'utf8' });
+  assert.equal(stdout.trim(), 'ok');
+
+  // 3. Node ingestBatch preserves image_url, object image, relative image URLs, and /uploads paths
+  initDb();
+  const batchRes = ingestBatch({
+    source_name: 'Image Preservation Collector',
+    events: [
+      {
+        title: 'Ingested image_url Event',
+        start_time: '2028-09-01T18:00',
+        municipality: 'Estevan',
+        image_url: 'https://example.org/flyers/estevan.jpg',
+        source_url: 'https://example.org/events/estevan',
+      },
+      {
+        title: 'Ingested Relative Object Image Event',
+        start_time: '2028-09-02T18:00',
+        municipality: 'Weyburn',
+        image: { url: '/media/weyburn-gala.png' },
+        source_url: 'https://weyburntourism.com/events/gala',
+      },
+      {
+        title: 'Ingested Upload Path Image Event',
+        start_time: '2028-09-03T18:00',
+        municipality: 'Bienfait',
+        photo_url: '/uploads/localposter01.jpg',
+        source_url: 'https://bienfait.prairie.town/events/poster',
+      },
+    ],
+  });
+  assert.equal(batchRes.created, 3);
+  assert.equal(getEvent(batchRes.results[0].id, true).photo_url, 'https://example.org/flyers/estevan.jpg');
+  assert.equal(getEvent(batchRes.results[1].id, true).photo_url, 'https://weyburntourism.com/media/weyburn-gala.png');
+  assert.equal(getEvent(batchRes.results[2].id, true).photo_url, '/uploads/localposter01.jpg');
 });
