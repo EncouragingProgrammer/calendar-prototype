@@ -139,12 +139,10 @@ async function load() {
   document.title = `${e.title} — Community Calendar`;
   syncClientJsonLd(e);
 
-  const startStr = new Date(
-    e.start_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.start_time) ? '' : '-06:00'),
-  ).toLocaleString('en-CA', { timeZone: 'America/Regina' });
-  const endStr = e.end_time
-    ? ` – ${new Date(e.end_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.end_time) ? '' : '-06:00')).toLocaleString('en-CA', { timeZone: 'America/Regina' })}`
-    : '';
+  const tile = window.CalendarDates.getDateTileParts(e.start_time);
+  const fullDateLabel = window.CalendarDates.formatFullDate(e.start_time);
+  const timeRangeLabel = window.CalendarDates.formatTimeRange(e.start_time, e.end_time);
+  const fullDateTimeRange = window.CalendarDates.formatDateTimeRange(e.start_time, e.end_time);
   const isExternalLink = /^https?:\/\//i.test(e.source_url || '');
   const isVirtualLink = /^https?:\/\//i.test(e.virtual_url || '');
   const formattedPhone = e.contact_phone ? formatPhone(e.contact_phone) : '';
@@ -153,7 +151,7 @@ async function load() {
   const isCancelled = e.event_status === 'cancelled';
 
   const shareUrl = encodeURIComponent(window.location.href);
-  const shareText = encodeURIComponent(`${e.title} — ${startStr}`);
+  const shareText = encodeURIComponent(`${e.title} — ${fullDateTimeRange}`);
 
   box.innerHTML = `
     ${e.photo_url ? `
@@ -189,7 +187,18 @@ async function load() {
       ` : ''}
     </div>
 
-    <p class="meta"><strong>When:</strong> ${esc(startStr)}${esc(endStr)} (Saskatchewan time)</p>
+    <div class="event-detail-schedule">
+      <div class="date-tile" aria-hidden="true">
+        <span class="date-tile-month">${esc(tile.month)}</span>
+        <span class="date-tile-day">${esc(tile.day)}</span>
+        <span class="date-tile-weekday">${esc(tile.weekday)}</span>
+      </div>
+      <div class="event-detail-schedule-text">
+        <p class="event-detail-date">${esc(fullDateLabel)}</p>
+        <p class="event-detail-time">${esc(timeRangeLabel)} <span class="event-detail-tz">(Saskatchewan time)</span></p>
+      </div>
+    </div>
+
     <p class="meta"><strong>Where:</strong> ${esc(formatPlace(e))}</p>
     <p class="meta"><strong>Attendance:</strong> ${esc(formatAttendanceLabel(e.attendance_mode))}</p>
 
@@ -261,7 +270,7 @@ async function load() {
       try {
         await navigator.share({
           title: e.title,
-          text: `${e.title} — ${startStr}`,
+          text: `${e.title} — ${fullDateTimeRange}`,
           url: window.location.href,
         });
       } catch {}

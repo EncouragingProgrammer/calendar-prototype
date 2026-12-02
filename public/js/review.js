@@ -125,7 +125,8 @@ function renderProvenance(event) {
 function renderQueue() {
   visibleEvents = events.filter(matchesQueueFilter);
   queue.innerHTML = visibleEvents.length ? visibleEvents.map(event => {
-    const metaParts = [event.start_time.replace('T', ' ')];
+    const formattedDateTime = window.CalendarDates.formatDateTimeRange(event.start_time, event.end_time);
+    const metaParts = [];
     if (event.location) metaParts.push(event.location);
     if (event.municipality) metaParts.push(`${event.municipality}, ${event.province_code || 'SK'}`);
     if (event.category) metaParts.push(event.category);
@@ -140,20 +141,21 @@ function renderQueue() {
         <input type="checkbox" id="select-event-${event.id}" class="event-select-checkbox" data-id="${event.id}" aria-label="Select ${esc(event.title)}"${checkedAttr} />
         <div>
           <h3>${esc(event.title)}</h3>
-          <p class="meta">${esc(metaParts.join(' · '))}</p>
+          <p class="review-card-datetime">${esc(formattedDateTime)}</p>
+          ${metaParts.length ? `<p class="meta">${esc(metaParts.join(' · '))}</p>` : ''}
         </div>
       </div>
       ${renderProvenance(event)}
       ${event.description ? `<p>${esc(event.description)}</p>` : ''}
-      ${filter === 'pending' && dupMatches.length ? `<div class="card-dup-warning" role="note"><strong>Possible duplicate:</strong> Matches ${dupMatches.map(d => `${esc(d.title)} (${esc(d.start_time.replace('T', ' '))}, ${esc(d.status)})`).join('; ')}</div>` : ''}
+      ${filter === 'pending' && dupMatches.length ? `<div class="card-dup-warning" role="note"><strong>Possible duplicate:</strong> Matches ${dupMatches.map(d => `${esc(d.title)} (${esc(window.CalendarDates.formatDateTimeRange(d.start_time))}, ${esc(d.status)})`).join('; ')}</div>` : ''}
       ${event.filter_reason ? `<div class="card-filter-reason"><strong>Filter reason:</strong> ${esc(event.filter_reason)}</div>` : ''}
       ${event.review_notes ? `<p>Review notes — ${esc(event.review_notes)}</p>` : ''}
       <div class="review-card-actions">
         <button type="button" data-action="edit" data-id="${event.id}">Edit</button>
         ${filter === 'filtered' ? `<button type="button" data-action="pending" data-id="${event.id}">Rescue to Pending</button>` : ''}
         ${filter === 'rejected' || filter === 'archived' ? `<button type="button" data-action="pending" data-id="${event.id}">Restore to Pending</button>` : ''}
-        ${filter !== 'approved' ? `<button type="button" data-action="approved" data-id="${event.id}">Approve</button>` : ''}
-        ${filter !== 'rejected' ? `<button type="button" data-action="rejected" data-id="${event.id}">Reject</button>` : ''}
+        ${filter !== 'approved' ? `<button type="button" class="approve" data-action="approved" data-id="${event.id}">Approve</button>` : ''}
+        ${filter !== 'rejected' ? `<button type="button" class="reject" data-action="rejected" data-id="${event.id}">Reject</button>` : ''}
         ${filter !== 'archived' ? `<button type="button" data-action="archived" data-id="${event.id}">Archive</button>` : ''}
         ${filter === 'approved' ? `<a class="btn-secondary" href="/event.html?id=${event.id}" target="_blank" rel="noopener noreferrer">View Live Page</a>` : ''}
       </div>

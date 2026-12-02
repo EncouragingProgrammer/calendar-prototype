@@ -102,7 +102,10 @@ function renderDuplicateWarning(duplicates) {
     li.appendChild(titleStrong);
 
     const placeParts = [dup.location, dup.municipality].filter(Boolean).join(', ');
-    const whenPlace = ` — ${dup.start_time.replace('T', ' ')}${placeParts ? ` (${placeParts})` : ''}`;
+    const formattedStart = window.CalendarDates
+      ? window.CalendarDates.formatDateTimeRange(dup.start_time)
+      : dup.start_time.replace('T', ' ');
+    const whenPlace = ` — ${formattedStart}${placeParts ? ` (${placeParts})` : ''}`;
     li.appendChild(document.createTextNode(whenPlace + ' '));
 
     if (dup.status === 'approved') {

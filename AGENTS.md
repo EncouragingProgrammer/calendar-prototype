@@ -5,7 +5,7 @@ These rules apply to all agents and contributors working in `calendar-prototype`
 1. **Role Split & Python Scraper Ownership:**
    - Do **NOT** build JavaScript web scrapers in Node/Express. All event collection lives in `python_scraper/` (evolving from Stage 1 offline fixtures to Stage 2 polite real-world Southeast Saskatchewan collectors honoring `robots.txt`, rate limits, `ETag`/`Last-Modified` caching, `User-Agent` identification, and `source_url` provenance, while strictly blocking unauthorized requests to `discoverestevan.com` and `estevan.gwevents.ca`) pushing normalized JSON payloads to `POST /api/ingest`.
 2. **Clean-Room UI & Moderation Gate:**
-   - Never copy proprietary CSS, HTML templates, logos, or branding from external websites. Route all scraped events into `pending` moderation review before public display.
+   - Never copy proprietary assets, HTML/CSS, logos, or trademarks from `discoverestevan.com` or other external websites; use an original, clean-room Southeast Saskatchewan broadcast-news palette inspired by regional community news portals. Route all scraped events into `pending` moderation review before public display.
 3. **Production Data Integrity:**
    - Never ship, commit, or push synthetic or fake events into production or staging databases. Keep test fixtures strictly isolated inside `test/`, and populate live environments only from real community submissions and verified real-world Southeast Saskatchewan sources across **Estevan**, **Weyburn**, **Bienfait**, **Macoun**, and **Ocean Man First Nation** reviewed through the `pending` moderation queue.
 4. **Primary Web/API Stack:**

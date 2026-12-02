@@ -41,6 +41,13 @@ try {
   await page.getByRole('heading', { name: 'No upcoming events published yet' }).waitFor();
   assert.equal(await page.locator('#agenda-view a[href="/submit.html"]').isVisible(), true);
   assert.equal(await page.locator('#nav-admin-link').isVisible(), false);
+  const themeColors = await page.evaluate(() => ({
+    headerBg: getComputedStyle(document.querySelector('header')).backgroundColor,
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+  }));
+  assert.equal(themeColors.headerBg, 'rgb(15, 41, 74)');
+  assert.equal(themeColors.bodyBg, 'rgb(244, 246, 249)');
+  const fullDatePattern = /^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}/;
   const hasUniqueIdsEmpty = await page.evaluate(() => {
     const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
     return new Set(ids).size === ids.length;
@@ -102,8 +109,11 @@ try {
   await page.locator('#admin-town').selectOption('');
   await page.getByRole('heading', { name: 'Second browser community event' }).waitFor();
 
-  // Edit first event and confirm provenance badge
+  // Edit first event and confirm provenance badge and spelled-out date formatting
   await page.locator('.provenance-badge').filter({ hasText: 'Community Form' }).first().waitFor();
+  const adminDateText = (await page.locator('.review-card-datetime').first().textContent()).trim();
+  assert.match(adminDateText, fullDatePattern);
+  assert.match(adminDateText, /\b\d{1,2}:\d{2}\s(?:AM|PM)\b/);
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   await page.locator('#edit-form [name=title]').fill('Edited browser event');
   await page.getByRole('button', { name: 'Save Changes' }).click();
@@ -150,6 +160,18 @@ try {
   const badgeIconCount = await page.locator('#agenda-view .cat-badge svg[aria-hidden="true"]').count();
   assert.ok(badgeIconCount >= 1, 'Expected accessible category badge with aria-hidden SVG icon');
 
+  const agendaDayText = (await page.locator('#agenda-view .agenda-day-heading').first().textContent()).trim();
+  assert.match(agendaDayText, fullDatePattern);
+  const agendaCardDateText = (await page.locator('#agenda-view .event-datetime').first().textContent()).trim();
+  assert.match(agendaCardDateText, fullDatePattern);
+  assert.match(agendaCardDateText, /\b\d{1,2}:\d{2}\s(?:AM|PM)\b/);
+  const tileMonth = (await page.locator('#agenda-view .date-tile-month').first().textContent()).trim();
+  const tileDay = (await page.locator('#agenda-view .date-tile-day').first().textContent()).trim();
+  const tileWeekday = (await page.locator('#agenda-view .date-tile-weekday').first().textContent()).trim();
+  assert.match(tileMonth, /^[A-Z]{3}$/);
+  assert.match(tileDay, /^\d{1,2}$/);
+  assert.match(tileWeekday, /^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)$/);
+
   await page.locator('#view-month').click();
   await page.waitForFunction(() => window.location.search.includes('view=month'));
   await page.locator('#calendar .fc-event-title').filter({ hasText: 'Edited browser event' }).waitFor();
@@ -170,6 +192,12 @@ try {
   await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
   await page.locator('#nav-admin-link').waitFor({ state: 'visible' });
+  const detailScheduleText = (await page.locator('.event-detail-schedule').textContent()).replace(/\s+/g, ' ').trim();
+  const detailDateText = (await page.locator('.event-detail-date').textContent()).trim();
+  const detailTimeText = (await page.locator('.event-detail-time').textContent()).trim();
+  assert.match(detailDateText, fullDatePattern);
+  assert.match(detailTimeText, /\b\d{1,2}:\d{2}\s(?:AM|PM)\b/);
+  assert.match(detailScheduleText, /(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}.*\b\d{1,2}:\d{2}\s(?:AM|PM)\b/);
   assert.match(await page.getByRole('link', { name: 'Share on Facebook' }).getAttribute('href'), /sharer.php\?u=/);
   const icsHref = await page.locator('#event-ics-link').getAttribute('href');
   assert.match(icsHref, /^\/events\/\d+\.ics$/);

@@ -2,11 +2,11 @@
 // Default view is a mobile-first Day-Grouped Agenda with Month & Week grid options.
 
 const ALLOWED_VIEWS = ['agenda', 'month', 'week'];
-const ALLOWED_TOWNS = ['Estevan', 'Weyburn', 'Bienfait', 'Macoun', 'Ocean Man First Nation', 'Online'];
 const ALLOWED_CATEGORIES = ['Arts', 'Community', 'Family', 'Sports', 'Other'];
 
 const searchBox = document.getElementById('search');
 const townBox = document.getElementById('town');
+const ALLOWED_TOWNS = Array.from(townBox.options).map(o => o.value).filter(Boolean);
 const statusEl = document.getElementById('calendar-status');
 const agendaEl = document.getElementById('agenda-view');
 const calendarEl = document.getElementById('calendar');
@@ -118,62 +118,28 @@ function createIconSvg(paths) {
   return svg;
 }
 
-function parseLocalParts(localIso) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(String(localIso || ''));
-  if (!match) return null;
-  return {
-    year: Number(match[1]),
-    month: Number(match[2]),
-    day: Number(match[3]),
-    hour: match[4] != null ? Number(match[4]) : 0,
-    minute: match[5] != null ? Number(match[5]) : 0,
-  };
-}
+function createDateTile(dateInput) {
+  const parts = window.CalendarDates.getDateTileParts(dateInput);
+  const tile = document.createElement('div');
+  tile.className = 'date-tile';
+  tile.setAttribute('aria-hidden', 'true');
 
-const DAY_FORMATTER = new Intl.DateTimeFormat('en-CA', {
-  weekday: 'long',
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
+  const monthEl = document.createElement('span');
+  monthEl.className = 'date-tile-month';
+  monthEl.textContent = parts.month;
+  tile.appendChild(monthEl);
 
-const TIME_FORMATTER = new Intl.DateTimeFormat('en-CA', {
-  hour: 'numeric',
-  minute: '2-digit',
-  hour12: true,
-  timeZone: 'UTC',
-});
+  const dayEl = document.createElement('span');
+  dayEl.className = 'date-tile-day';
+  dayEl.textContent = parts.day;
+  tile.appendChild(dayEl);
 
-const SHORT_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-CA', {
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  hour12: true,
-  timeZone: 'UTC',
-});
+  const weekdayEl = document.createElement('span');
+  weekdayEl.className = 'date-tile-weekday';
+  weekdayEl.textContent = parts.weekday;
+  tile.appendChild(weekdayEl);
 
-function formatDayHeading(dateKey) {
-  const parts = parseLocalParts(dateKey);
-  if (!parts) return dateKey;
-  return DAY_FORMATTER.format(new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0)));
-}
-
-function formatTimeRange(startIso, endIso) {
-  const start = parseLocalParts(startIso);
-  if (!start) return String(startIso || '');
-  const startDate = new Date(Date.UTC(start.year, start.month - 1, start.day, start.hour, start.minute));
-  const startLabel = TIME_FORMATTER.format(startDate);
-  if (!endIso) return startLabel;
-
-  const end = parseLocalParts(endIso);
-  if (!end) return startLabel;
-  const endDate = new Date(Date.UTC(end.year, end.month - 1, end.day, end.hour, end.minute));
-  if (startIso.slice(0, 10) === endIso.slice(0, 10)) {
-    return `${startLabel} – ${TIME_FORMATTER.format(endDate)}`;
-  }
-  return `${startLabel} – ${SHORT_DATE_TIME_FORMATTER.format(endDate)}`;
+  return tile;
 }
 
 function formatPlaceLabel(event) {
@@ -274,7 +240,7 @@ function renderAgenda(events) {
 
   for (const event of events) {
     const occStart = event.occurrence_start || event.start_time;
-    const dateKey = occStart.slice(0, 10);
+    const dateKey = window.CalendarDates.getReginaDateKey(occStart);
     if (!groups.has(dateKey)) groups.set(dateKey, []);
     const occIndex = occCounts.get(event.id) || 0;
     occCounts.set(event.id, occIndex + 1);
@@ -290,7 +256,7 @@ function renderAgenda(events) {
     const heading = document.createElement('h2');
     heading.id = headingId;
     heading.className = 'agenda-day-heading';
-    heading.textContent = formatDayHeading(dateKey);
+    heading.textContent = window.CalendarDates.formatFullDate(dateKey);
     daySection.appendChild(heading);
 
     const list = document.createElement('ul');
@@ -311,16 +277,24 @@ function renderAgenda(events) {
       card.className = `card event-card cat-accent-${catSlug}`;
       card.setAttribute('aria-labelledby', titleId);
 
-      const timeEl = document.createElement('p');
-      timeEl.className = 'event-time';
-      timeEl.appendChild(createIconSvg([
+      const layout = document.createElement('div');
+      layout.className = 'event-card-layout';
+      layout.appendChild(createDateTile(occStart));
+
+      const cardBody = document.createElement('div');
+      cardBody.className = 'event-card-body';
+
+      const dateTimeEl = document.createElement('p');
+      dateTimeEl.className = 'event-datetime';
+      dateTimeEl.appendChild(createIconSvg([
         { tag: 'circle', cx: '8', cy: '8', r: '6' },
         { tag: 'path', d: 'M8 4.5v3.5l2.5 1.5' },
       ]));
-      const timeText = document.createElement('span');
-      timeText.textContent = formatTimeRange(occStart, occEnd);
-      timeEl.appendChild(timeText);
-      card.appendChild(timeEl);
+      const timeEl = document.createElement('time');
+      timeEl.setAttribute('datetime', occStart);
+      timeEl.textContent = window.CalendarDates.formatDateTimeRange(occStart, occEnd);
+      dateTimeEl.appendChild(timeEl);
+      cardBody.appendChild(dateTimeEl);
 
       const titleEl = document.createElement('h3');
       titleEl.id = titleId;
@@ -329,7 +303,7 @@ function renderAgenda(events) {
       link.href = `/event.html?id=${event.id}`;
       link.textContent = event.title;
       titleEl.appendChild(link);
-      card.appendChild(titleEl);
+      cardBody.appendChild(titleEl);
 
       const badgeRow = document.createElement('div');
       badgeRow.className = 'badge-row';
@@ -375,7 +349,7 @@ function renderAgenda(events) {
         badgeRow.appendChild(recBadge);
       }
 
-      card.appendChild(badgeRow);
+      cardBody.appendChild(badgeRow);
 
       if (event.description) {
         const summary = document.createElement('p');
@@ -383,9 +357,11 @@ function renderAgenda(events) {
         summary.textContent = event.description.length > 160
           ? `${event.description.slice(0, 157).trimEnd()}...`
           : event.description;
-        card.appendChild(summary);
+        cardBody.appendChild(summary);
       }
 
+      layout.appendChild(cardBody);
+      card.appendChild(layout);
       li.appendChild(card);
       list.appendChild(li);
     }

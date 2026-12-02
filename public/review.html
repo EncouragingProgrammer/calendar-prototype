@@ -32,7 +32,7 @@
         <button type="button" id="undo-dismiss-btn" class="btn-secondary">Dismiss</button>
       </div>
     </div>
-    <form id="login-form"><label>Reviewer password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form>
+    <form id="login-form"><label>Reviewer password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit" class="btn-primary">Sign in</button></form>
     <div id="admin-controls" hidden>
       <div class="admin-toolbar">
         <div class="admin-filter-tabs" role="group" aria-label="Moderation status queues">
@@ -86,7 +86,7 @@
         </label>
         <span id="selected-count" class="meta">0 selected</span>
         <div class="admin-bulk-actions">
-          <button type="button" id="bulk-approve-btn" disabled>Approve Selected</button>
+          <button type="button" id="bulk-approve-btn" class="approve" disabled>Approve Selected</button>
           <button type="button" id="bulk-archive-btn" disabled>Archive Selected</button>
         </div>
       </div>
@@ -185,12 +185,13 @@
         </label>
 
         <div class="edit-dialog-actions">
-          <button type="submit">Save Changes</button>
+          <button type="submit" class="btn-primary">Save Changes</button>
           <button type="button" id="cancel-edit">Cancel</button>
         </div>
       </form>
     </dialog>
   </main>
+  <script src="/js/dates.js"></script>
   <script src="/js/review.js"></script>
 </body>
 </html>
