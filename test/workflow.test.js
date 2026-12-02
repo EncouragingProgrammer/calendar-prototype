@@ -3719,6 +3719,221 @@ test('fresh DB starts empty and sample seeding respects SEED_SAMPLE_DATA and pro
   seededCheck.close();
 });
 
+test('garbled PDF font-encoding detection falls back to clean titles and preserves PDF URL', async () => {
+  const pythonScript = `
+import http.server
+import json
+import threading
+import zlib
+
+from python_scraper.filters import is_noise_or_non_event, keep_event
+from python_scraper.normalizer import normalize_event
+from python_scraper.sources.estevan_library import EstevanLibrarySource, parse_library_pdf_text
+from python_scraper.sources.pdf_schedule import PdfScheduleSource, parse_pdf_schedule_text
+from python_scraper.text_quality import is_garbled_text
+
+def build_test_pdf(lines, compress=False):
+    parts = ["BT", "/F1 12 Tf", "72 720 Td"]
+    for idx, line in enumerate(lines):
+        escaped = line.replace("\\\\", "\\\\\\\\").replace("(", "\\\\(").replace(")", "\\\\)")
+        if idx > 0:
+            parts.append("0 -16 Td")
+        parts.append(f"({escaped}) Tj")
+    parts.append("ET")
+    stream_data = "\\n".join(parts).encode("latin-1", errors="replace")
+    if compress:
+        stream_data = zlib.compress(stream_data)
+        dict_str = f"<< /Length {len(stream_data)} /Filter /FlateDecode >>"
+    else:
+        dict_str = f"<< /Length {len(stream_data)} >>"
+    body = (
+        b"%PDF-1.4\\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\n"
+        b"2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\\n"
+        + f"4 0 obj {dict_str}\\nstream\\n".encode("ascii")
+        + stream_data
+        + b"\\nendstream endobj\\n%%EOF\\n"
+    )
+    return body
+
+# 1. Garbled-text detection accuracy (catches broken encodings, avoids false positives)
+garbled_samples = [
+    "!#$%&^*_+=~|<>[]{}",
+    "K\\x07L\\x03M\\x02N\\x05P\\x01",
+    "Ã©Ã¨ÃªÃ«Ã¯Ã´Ã¹",
+    "aB#cD$eF%gH^",
+    "xYzAbCdEfGh",
+    "qwrtyp bcdfghj xkcdpt",
+    "\\ue001\\ue002\\ue003\\ue004\\ue005",
+    "e$v%e^n*t p[q]r s<t>u",
+]
+for sample in garbled_samples:
+    assert is_garbled_text(sample), f"Expected garbled detection on: {sample!r}"
+
+clean_samples = [
+    "Café & Books: François's Soirée",
+    "Weyburn Red Wings VS. Humboldt Broncos",
+    "STEM & 3D Printing Lab (Ages 8-12)",
+    "Family Swim (All Ages) — $5 Drop-In",
+    "ActiveNet Public Skating @ Affinity Place",
+    "BBQ Fundraiser @ RCL #60",
+]
+for sample in clean_samples:
+    assert not is_garbled_text(sample), f"Unexpected false positive on clean title: {sample!r}"
+
+# 2. Library PDF with dated garbled titles & fully garbled compressed PDF
+garbled_dated_lines = (
+    "May 2028 Program Calendar\\n"
+    "May 12 2028 10:30 AM - 11:30 AM !#$%^*+=~<>[]{}\\n"
+    "May 14 2028 2:00 PM xYzAbCdEfG qwrtyp\\n"
+)
+lib_dated_url = "https://southeastlibrary.ca/files/Estevan-May-2028-Program-Calendar.pdf"
+lib_dated_events = parse_library_pdf_text(garbled_dated_lines, default_source_url=lib_dated_url)
+assert len(lib_dated_events) == 1
+assert not is_garbled_text(lib_dated_events[0]["title"])
+assert "May 2028 Program Calendar" in lib_dated_events[0]["title"]
+assert lib_dated_events[0]["source_url"] == lib_dated_url
+assert lib_dated_events[0]["start_time"] == "2028-05-12T10:30"
+assert lib_dated_events[0]["source_meta"]["garbled_text_detected"] is True
+
+full_garbled_pdf = build_test_pdf([
+    "!#$%&^*_+=~|<>[]{}",
+    "aB#cD$eF%gH^ xYzAbCdEfG",
+    "qwrtyp bcdfghj \\x07\\x03\\x02",
+], compress=True)
+carlyle_garbled_url = "https://southeastlibrary.ca/files/Carlyle-March-2028-Calendar.pdf"
+carlyle_pdf_src_events = parse_pdf_schedule_text(
+    "!#$%&^*_+=~|<>[]{}\\naB#cD$eF%gH^ xYzAbCdEfG\\nqwrtyp bcdfghj",
+    default_source_url=carlyle_garbled_url,
+    pdf_url=carlyle_garbled_url,
+    pdf_backend="stdlib_flate",
+)
+assert len(carlyle_pdf_src_events) == 1
+assert carlyle_pdf_src_events[0]["municipality"] == "Carlyle"
+assert carlyle_pdf_src_events[0]["source_url"] == carlyle_garbled_url
+assert not is_garbled_text(carlyle_pdf_src_events[0]["title"])
+assert "March 2028 Calendar" in carlyle_pdf_src_events[0]["title"]
+assert carlyle_pdf_src_events[0]["source_meta"]["garbled_text_detected"] is True
+
+# 3. End-to-end EstevanLibrarySource & PdfScheduleSource over local HTTP
+class BrokenPdfHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/robots.txt":
+            body, ctype = b"User-agent: *\\nAllow: /\\n", "text/plain; charset=utf-8"
+        elif self.path == "/files/Estevan-July-2028-Program-Calendar.pdf":
+            body, ctype = full_garbled_pdf, "application/pdf"
+        elif self.path == "/files/Carlyle-March-2028-Calendar.pdf":
+            body, ctype = full_garbled_pdf, "application/pdf"
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        return
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BrokenPdfHandler)
+thread = threading.Thread(target=srv.serve_forever, daemon=True)
+thread.start()
+
+try:
+    port = srv.server_address[1]
+    from python_scraper.fetcher import PoliteFetcher
+    fetcher = PoliteFetcher(min_delay_seconds=0)
+
+    lib_src = EstevanLibrarySource(
+        feed_url=f"http://127.0.0.1:{port}/files/Estevan-July-2028-Program-Calendar.pdf",
+        enabled=True,
+    )
+    lib_collected = lib_src.collect(fetcher)
+    assert len(lib_collected) == 1
+    lib_norm = normalize_event(lib_collected[0], source_name=lib_src.NAME, external_source_id=lib_src.SOURCE_ID)
+    kept_lib, lib_reason = keep_event(lib_norm)
+    assert kept_lib, f"Expected library fallback event kept, got {lib_reason}"
+    assert "July 2028 Program Calendar" in lib_norm["title"]
+    assert lib_norm["source_url"].endswith("/files/Estevan-July-2028-Program-Calendar.pdf")
+    assert not is_garbled_text(lib_norm["title"])
+    assert not is_garbled_text(lib_norm["description"])
+
+    pdf_sched_src = PdfScheduleSource(
+        name="Carlyle Library PDF",
+        source_id="carlyle-garbled-pdf",
+        feed_url=f"http://127.0.0.1:{port}/files/Carlyle-March-2028-Calendar.pdf",
+        enabled=True,
+    )
+    sched_collected = pdf_sched_src.collect(fetcher)
+    assert len(sched_collected) == 1
+    sched_norm = normalize_event(sched_collected[0], source_name=pdf_sched_src.NAME, external_source_id=pdf_sched_src.SOURCE_ID)
+    kept_sched, sched_reason = keep_event(sched_norm)
+    assert kept_sched, f"Expected schedule fallback event kept, got {sched_reason}"
+    assert sched_norm["municipality"] == "Carlyle"
+    assert sched_norm["source_url"].endswith("/files/Carlyle-March-2028-Calendar.pdf")
+
+    # 4. Normalizer safety net for garbled PDF event & filter noise rejection for non-PDF garbled event
+    safety_pdf_norm = normalize_event(
+        {
+            "title": "!#$%&^*_+=~|<>[]{}",
+            "description": "aB#cD$eF%gH^ xYzAbCdEfG",
+            "start_time": "2028-06-15T14:00",
+            "location": "Estevan Public Library",
+            "municipality": "Estevan",
+            "source_url": "https://example.org/files/Summer-Reading-2028.pdf",
+        },
+        source_name="Estevan Public Library",
+    )
+    assert safety_pdf_norm["title"] == "Estevan Public Library — Summer Reading 2028"
+    assert "Open the original PDF link" in safety_pdf_norm["description"]
+    assert safety_pdf_norm["source_url"] == "https://example.org/files/Summer-Reading-2028.pdf"
+    kept_safety, _ = keep_event(safety_pdf_norm)
+    assert kept_safety
+
+    is_noise, noise_reason = is_noise_or_non_event("xYzAbCdEfG qwrtyp !#$%")
+    assert is_noise and noise_reason == "noise: garbled text"
+    non_pdf_garbled = normalize_event(
+        {
+            "title": "!#$%&^*_+=~|<>[]{}",
+            "description": "Some broken HTML widget",
+            "start_time": "2028-06-15T14:00",
+            "municipality": "Estevan",
+            "source_url": "https://example.org/events",
+        },
+        source_name="Broken HTML Source",
+    )
+    kept_non_pdf, non_pdf_reason = keep_event(non_pdf_garbled)
+    assert not kept_non_pdf and non_pdf_reason == "noise: garbled text"
+
+    print(json.dumps({"ingest_event": lib_norm}))
+finally:
+    srv.shutdown()
+    srv.server_close()
+`;
+
+  const { stdout } = await execFileAsync('python', ['-c', pythonScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  const { ingest_event } = JSON.parse(stdout);
+
+  // 5. Verify clean fallback event ingests into SQLite pending queue with preserved PDF URL
+  const ingestRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+    body: JSON.stringify({ events: [ingest_event] }),
+  });
+  assert.equal(ingestRes.status, 200);
+  const ingestBody = await ingestRes.json();
+  assert.equal(ingestBody.created, 1);
+  const stored = getEvent(ingestBody.results[0].id);
+  assert.equal(stored.status, 'pending');
+  assert.match(stored.title, /July 2028 Program Calendar/);
+  assert.ok(stored.source_url.endsWith('/files/Estevan-July-2028-Program-Calendar.pdf'));
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

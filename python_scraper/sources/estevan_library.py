@@ -12,6 +12,14 @@ import zlib
 from python_scraper.fetcher import BlockedDomainError
 from python_scraper.parsers import clean_html_text, discover_html_feeds, parse_ics_events, parse_jsonld_events
 from python_scraper.sources.municipal_feeds import FeedSource
+from python_scraper.text_quality import (
+    build_pdf_fallback_description,
+    build_pdf_fallback_title,
+    infer_pdf_fallback_start_time,
+    is_garbled_pdf_document,
+    is_garbled_text,
+    sanitize_extracted_text,
+)
 
 try:
     import pypdf as _pypdf
@@ -271,16 +279,20 @@ def extract_pdf_text(pdf_bytes):
     """Extract text from PDF bytes via pypdf when installed, falling back cleanly to stdlib extractor."""
     if not pdf_bytes:
         return ""
+    pypdf_text = ""
     if _pypdf is not None:
         try:
             reader = _pypdf.PdfReader(io.BytesIO(pdf_bytes))
             pages_text = [page.extract_text() or "" for page in reader.pages]
-            joined = "\n".join(p for p in pages_text if p.strip()).strip()
-            if joined:
-                return joined
+            pypdf_text = "\n".join(p for p in pages_text if p.strip()).strip()
+            if pypdf_text and not is_garbled_pdf_document(pypdf_text):
+                return pypdf_text
         except Exception:
-            pass
-    return _extract_pdf_text_stdlib(pdf_bytes)
+            pypdf_text = ""
+    stdlib_text = _extract_pdf_text_stdlib(pdf_bytes)
+    if stdlib_text and not is_garbled_pdf_document(stdlib_text):
+        return stdlib_text
+    return pypdf_text or stdlib_text
 
 
 def _parse_clock_token(token, fallback_meridiem=None):
@@ -350,9 +362,15 @@ def _build_library_event(title, date_iso, start_clock, end_clock, default_source
     start_time = f"{date_iso}T{start_clock}"
     end_time = f"{date_iso}T{end_clock}" if end_clock else None
     digest = hashlib.sha1(f"{title.lower()}|{start_time}|{LIBRARY_VENUE}".encode("utf-8")).hexdigest()[:12]
+    safe_line = sanitize_extracted_text(raw_line)
+    description = (
+        f"{title} at {LIBRARY_VENUE}."
+        if not safe_line or is_garbled_text(safe_line)
+        else f"{title} at {LIBRARY_VENUE} ({safe_line})."
+    )
     return {
         "title": title,
-        "description": f"{title} at {LIBRARY_VENUE} ({raw_line}).",
+        "description": description,
         "start_time": start_time,
         "end_time": end_time,
         "location": LIBRARY_VENUE,
@@ -360,6 +378,9 @@ def _build_library_event(title, date_iso, start_clock, end_clock, default_source
         "province_code": "SK",
         "source_url": default_source_url,
         "external_uid": f"estevan-library-{digest}",
+        "source_meta": {
+            "pdf_url": default_source_url,
+        },
     }
 
 
@@ -368,6 +389,7 @@ def parse_library_pdf_text(
     default_source_url=DEFAULT_LIBRARY_URL,
     reference_year=None,
     reference_month=None,
+    allow_pdf_fallback=True,
 ):
     """Parse Estevan Public Library monthly program calendar text into normalized events."""
     if not text:
@@ -376,15 +398,18 @@ def parse_library_pdf_text(
     now = datetime.now(timezone.utc)
     default_year = reference_year or now.year
     default_month = reference_month or now.month
+    month_header_text = None
 
     month_header = _MONTH_YEAR_RE.search(text)
     if month_header:
         default_month = _MONTH_NUMBERS[month_header.group(1).lower()]
         default_year = int(month_header.group(2))
+        month_header_text = month_header.group(0)
 
     events = []
     seen = set()
     active_date_iso = None
+    garbled_dated_slots = []
 
     for raw_line in text.splitlines():
         line = re.sub(r"\s+", " ", raw_line).strip()
@@ -441,8 +466,14 @@ def parse_library_pdf_text(
             title_candidate.strip(),
             flags=re.IGNORECASE,
         )
-        title = _clean_program_title(title_candidate)
-        if not title or len(title) < 3:
+        if is_garbled_text(title_candidate):
+            garbled_dated_slots.append((target_date_iso, start_clock, end_clock))
+            continue
+
+        title = _clean_program_title(sanitize_extracted_text(title_candidate))
+        if not title or len(title) < 3 or is_garbled_text(title):
+            if title_candidate.strip():
+                garbled_dated_slots.append((target_date_iso, start_clock, end_clock))
             continue
 
         key = (title.lower(), f"{target_date_iso}T{start_clock}")
@@ -458,6 +489,76 @@ def parse_library_pdf_text(
                 default_source_url=default_source_url,
                 raw_line=line,
             )
+        )
+
+    if events:
+        if allow_pdf_fallback and garbled_dated_slots and len(garbled_dated_slots) <= 2:
+            for date_iso, start_clock, end_clock in garbled_dated_slots:
+                slot_title = f"{LIBRARY_VENUE} Program (See PDF)"
+                key = (slot_title.lower(), f"{date_iso}T{start_clock}")
+                if key in seen:
+                    continue
+                seen.add(key)
+                events.append(
+                    {
+                        "title": slot_title,
+                        "description": build_pdf_fallback_description(
+                            venue=LIBRARY_VENUE,
+                            pdf_url=default_source_url,
+                        ),
+                        "start_time": f"{date_iso}T{start_clock}",
+                        "end_time": f"{date_iso}T{end_clock}" if end_clock else None,
+                        "location": LIBRARY_VENUE,
+                        "municipality": "Estevan",
+                        "province_code": "SK",
+                        "source_url": default_source_url,
+                        "external_uid": f"estevan-library-{hashlib.sha1(f'{slot_title}|{date_iso}T{start_clock}'.encode('utf-8')).hexdigest()[:12]}",
+                        "source_meta": {
+                            "pdf_url": default_source_url,
+                            "garbled_text_detected": True,
+                            "fallback_used": True,
+                        },
+                    }
+                )
+        return events
+
+    if allow_pdf_fallback and (garbled_dated_slots or is_garbled_pdf_document(text)):
+        first_date_iso, first_clock, first_end_clock = (
+            garbled_dated_slots[0] if garbled_dated_slots else (None, None, None)
+        )
+        start_time = infer_pdf_fallback_start_time(
+            pdf_url=default_source_url,
+            month_header=month_header_text,
+            first_date_iso=first_date_iso,
+            first_clock=first_clock,
+        )
+        end_time = f"{first_date_iso}T{first_end_clock}" if first_date_iso and first_end_clock else None
+        digest = hashlib.sha1(str(default_source_url).encode("utf-8")).hexdigest()[:12]
+        events.append(
+            {
+                "title": build_pdf_fallback_title(
+                    pdf_url=default_source_url,
+                    venue=LIBRARY_VENUE,
+                    municipality="Estevan",
+                    month_header=month_header_text,
+                ),
+                "description": build_pdf_fallback_description(
+                    venue=LIBRARY_VENUE,
+                    pdf_url=default_source_url,
+                ),
+                "start_time": start_time,
+                "end_time": end_time,
+                "location": LIBRARY_VENUE,
+                "municipality": "Estevan",
+                "province_code": "SK",
+                "source_url": default_source_url,
+                "external_uid": f"estevan-library-pdf-{digest}",
+                "source_meta": {
+                    "pdf_url": default_source_url,
+                    "garbled_text_detected": True,
+                    "fallback_used": True,
+                },
+            }
         )
     return events
 
@@ -529,6 +630,7 @@ def parse_library_html_programs(html_text, default_source_url=DEFAULT_LIBRARY_UR
             default_source_url=default_source_url,
             reference_year=ref_year,
             reference_month=ref_month,
+            allow_pdf_fallback=False,
         )
         if not parsed:
             parsed = parse_library_pdf_text(
@@ -536,6 +638,7 @@ def parse_library_html_programs(html_text, default_source_url=DEFAULT_LIBRARY_UR
                 default_source_url=default_source_url,
                 reference_year=ref_year,
                 reference_month=ref_month,
+                allow_pdf_fallback=False,
             )
         for ev in parsed:
             key = (ev["title"].lower(), ev["start_time"])

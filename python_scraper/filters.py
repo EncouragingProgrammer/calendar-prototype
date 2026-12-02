@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import re
 
 from python_scraper.ollama_classifier import classify_with_ollama
+from python_scraper.text_quality import is_garbled_text
 
 REQUIRED_FIELDS = ("title", "start_time", "source_url")
 BLOCKED_WORDS = ("buy cheap", "casino", "crypto giveaway")
@@ -455,8 +456,10 @@ def classify_category(event):
 
 
 def is_noise_or_non_event(title, description=""):
-    """Return (True, reason) for empty placeholders or routine municipal utility/admin notices."""
+    """Return (True, reason) for empty placeholders, garbled text, or routine municipal utility/admin notices."""
     cleaned_title = re.sub(r"\s+", " ", str(title or "")).strip()
+    if is_garbled_text(cleaned_title):
+        return True, "noise: garbled text"
     if len(re.sub(r"[^a-zA-Z0-9]+", "", cleaned_title)) < 3:
         return True, "noise: placeholder"
 

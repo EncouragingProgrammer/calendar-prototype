@@ -7,6 +7,12 @@ import re
 
 from python_scraper.filters import classify_event_hybrid, extract_event_status
 from python_scraper.parsers import normalize_province_code
+from python_scraper.text_quality import (
+    build_pdf_fallback_description,
+    build_pdf_fallback_title,
+    is_garbled_text,
+    sanitize_extracted_text,
+)
 from python_scraper.venues import (
     KNOWN_MUNICIPALITIES,
     normalize_venue_and_municipality,
@@ -105,6 +111,14 @@ def serialize_raw_payload(raw, source_name=None, external_source_id=None):
 
 def normalize_event(raw, source_name, external_source_id=None, license_type="open_municipal_feed"):
     """Normalize a parsed raw event dict for POST /api/ingest."""
+    source_meta = raw.get("source_meta") if isinstance(raw.get("source_meta"), dict) else {}
+    raw_source_url = (raw.get("source_url") or "").strip()
+    pdf_url = str(source_meta.get("pdf_url") or raw_source_url or "").strip()
+    is_pdf_source = (
+        raw_source_url.lower().split("?", 1)[0].endswith(".pdf")
+        or bool(source_meta.get("pdf_url"))
+    )
+
     event_status, cleaned_title = extract_event_status(
         raw.get("title"),
         raw.get("description"),
@@ -132,19 +146,47 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
         photo_url = None
     contact_name = (raw.get("contact_name") or "").strip() or None
     effective_license = raw.get("license_type") or license_type
+
+    resolved_title = cleaned_title or raw.get("title")
+    description = (raw.get("description") or "").strip() or None
+    if is_pdf_source:
+        title_is_garbled = bool(resolved_title and is_garbled_text(resolved_title))
+        desc_is_garbled = bool(description and is_garbled_text(description))
+        if title_is_garbled:
+            resolved_title = build_pdf_fallback_title(
+                pdf_url=pdf_url or raw_source_url,
+                venue=location,
+                municipality=municipality,
+                source_name=source_name,
+            )
+            if not description or desc_is_garbled:
+                description = build_pdf_fallback_description(
+                    venue=location or source_name,
+                    pdf_url=pdf_url or raw_source_url,
+                )
+        elif desc_is_garbled:
+            description = build_pdf_fallback_description(
+                venue=location or source_name,
+                pdf_url=pdf_url or raw_source_url,
+            )
+        else:
+            resolved_title = sanitize_extracted_text(resolved_title) or resolved_title
+            if description:
+                description = sanitize_extracted_text(description) or description
+
     category, classification_source, classifier_version = classify_event_hybrid({
         **raw,
-        "title": cleaned_title,
+        "title": resolved_title,
+        "description": description,
         "location": location,
         "municipality": municipality,
         "source_name": source_name,
         "license_type": effective_license,
     })
 
-    resolved_title = cleaned_title or raw.get("title")
     normalized = {
         "title": resolved_title,
-        "description": (raw.get("description") or "").strip() or None,
+        "description": description,
         "start_time": start_time,
         "end_time": end_time,
         "location": location,
@@ -163,7 +205,7 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
         "rrule": (raw.get("rrule") or "").strip() or None,
         "timezone": (raw.get("timezone") or "America/Regina").strip(),
         "source_name": source_name,
-        "source_url": (raw.get("source_url") or "").strip(),
+        "source_url": raw_source_url,
         "external_source_id": raw.get("external_source_id") or external_source_id,
         "external_uid": raw.get("external_uid"),
         "license_type": effective_license,

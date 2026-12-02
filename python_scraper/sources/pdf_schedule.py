@@ -21,6 +21,14 @@ from python_scraper.sources.estevan_library import (
     parse_library_html_programs,
 )
 from python_scraper.sources.municipal_feeds import FeedSource
+from python_scraper.text_quality import (
+    build_pdf_fallback_description,
+    build_pdf_fallback_title,
+    infer_pdf_fallback_start_time,
+    is_garbled_pdf_document,
+    is_garbled_text,
+    sanitize_extracted_text,
+)
 from python_scraper.venues import normalize_venue_and_municipality, resolve_municipality
 
 try:
@@ -46,13 +54,16 @@ def extract_pdf_text_with_backend(pdf_bytes):
     if not pdf_bytes:
         return "", "none"
 
+    candidates = []
     if _pypdf is not None:
         try:
             reader = _pypdf.PdfReader(io.BytesIO(pdf_bytes))
             pages = [page.extract_text() or "" for page in reader.pages]
             joined = "\n".join(p for p in pages if p.strip()).strip()
             if joined:
-                return joined, "pypdf"
+                if not is_garbled_pdf_document(joined):
+                    return joined, "pypdf"
+                candidates.append((joined, "pypdf"))
         except Exception:
             pass
 
@@ -62,11 +73,21 @@ def extract_pdf_text_with_backend(pdf_bytes):
                 pages = [page.extract_text() or "" for page in pdf.pages]
             joined = "\n".join(p for p in pages if p.strip()).strip()
             if joined:
-                return joined, "pdfplumber"
+                if not is_garbled_pdf_document(joined):
+                    return joined, "pdfplumber"
+                candidates.append((joined, "pdfplumber"))
         except Exception:
             pass
 
-    return _extract_pdf_text_stdlib(pdf_bytes), "stdlib_flate"
+    stdlib_text = _extract_pdf_text_stdlib(pdf_bytes)
+    if stdlib_text:
+        if not is_garbled_pdf_document(stdlib_text):
+            return stdlib_text, "stdlib_flate"
+        candidates.append((stdlib_text, "stdlib_flate"))
+
+    if candidates:
+        return candidates[0]
+    return "", "stdlib_flate"
 
 
 def extract_schedule_pdf_text(pdf_bytes):
@@ -115,6 +136,7 @@ def parse_pdf_schedule_text(
     reference_year=None,
     reference_month=None,
     public_only=False,
+    allow_pdf_fallback=True,
 ):
     """Parse extracted text from a monthly library or municipal recreation schedule PDF."""
     if not text:
@@ -136,6 +158,8 @@ def parse_pdf_schedule_text(
     active_muni = default_municipality or None
     events = []
     seen = set()
+    garbled_dated_slots = []
+    target_pdf_url = pdf_url or default_source_url
 
     for raw_line in text.splitlines():
         line = re.sub(r"\s+", " ", raw_line).strip()
@@ -147,7 +171,7 @@ def parse_pdf_schedule_text(
         explicit_match = _EXPLICIT_DATE_RE.search(line)
 
         if not start_clock and not iso_match and not explicit_match:
-            if _HEADER_FACILITY_RE.search(line):
+            if _HEADER_FACILITY_RE.search(line) and not is_garbled_text(line):
                 detected_venue, detected_muni = _detect_branch_or_facility_heading(line)
                 if detected_venue:
                     active_venue = detected_venue
@@ -202,8 +226,14 @@ def parse_pdf_schedule_text(
             title_candidate.strip(),
             flags=re.IGNORECASE,
         )
-        title = _clean_program_title(title_candidate)
-        if not title or len(title) < 3:
+        if is_garbled_text(title_candidate):
+            garbled_dated_slots.append((target_date_iso, r_start, r_end))
+            continue
+
+        title = _clean_program_title(sanitize_extracted_text(title_candidate))
+        if not title or len(title) < 3 or is_garbled_text(title):
+            if title_candidate.strip():
+                garbled_dated_slots.append((target_date_iso, r_start, r_end))
             continue
         if is_non_event_policy_text(title, line):
             continue
@@ -227,21 +257,119 @@ def parse_pdf_schedule_text(
 
         digest = hashlib.sha1(f"{title.lower()}|{start_time}|{(clean_loc or '').lower()}".encode("utf-8")).hexdigest()[:12]
         venue_desc = f" at {clean_loc}" if clean_loc else ""
+        safe_line = sanitize_extracted_text(line)
+        description = (
+            f"{title}{venue_desc}."
+            if not safe_line or is_garbled_text(safe_line)
+            else f"{title}{venue_desc} ({safe_line})."
+        )
         events.append(
             {
                 "title": title,
-                "description": f"{title}{venue_desc} ({line}).",
+                "description": description,
                 "start_time": start_time,
                 "end_time": end_time,
                 "location": clean_loc,
                 "municipality": resolved_muni or (default_municipality or None),
                 "province_code": "SK",
-                "source_url": pdf_url or default_source_url,
+                "source_url": target_pdf_url,
                 "external_uid": f"pdf-schedule-{digest}",
                 "source_meta": {
-                    "pdf_url": pdf_url or default_source_url,
+                    "pdf_url": target_pdf_url,
                     "pdf_backend": pdf_backend,
-                    "raw_line": line,
+                    "raw_line": safe_line if not is_garbled_text(safe_line) else None,
+                    "month_header": month_header_text,
+                },
+            }
+        )
+
+    if events:
+        if allow_pdf_fallback and garbled_dated_slots and len(garbled_dated_slots) <= 2:
+            for date_iso, r_start, r_end in garbled_dated_slots:
+                clean_loc, resolved_muni = normalize_venue_and_municipality(
+                    location=active_venue or default_venue,
+                    municipality=active_muni or default_municipality,
+                    prefer_text_over_default=True,
+                )
+                venue_label = clean_loc or resolved_muni or "Community"
+                slot_title = f"{venue_label} Program (See PDF)"
+                key = (slot_title.lower(), f"{date_iso}T{r_start}", (clean_loc or resolved_muni or "").lower())
+                if key in seen:
+                    continue
+                seen.add(key)
+                digest = hashlib.sha1(f"{slot_title.lower()}|{date_iso}T{r_start}|{target_pdf_url}".encode("utf-8")).hexdigest()[:12]
+                events.append(
+                    {
+                        "title": slot_title,
+                        "description": build_pdf_fallback_description(venue=clean_loc, pdf_url=target_pdf_url),
+                        "start_time": f"{date_iso}T{r_start}",
+                        "end_time": f"{date_iso}T{r_end}" if r_end else None,
+                        "location": clean_loc,
+                        "municipality": resolved_muni or (default_municipality or None),
+                        "province_code": "SK",
+                        "source_url": target_pdf_url,
+                        "external_uid": f"pdf-schedule-fallback-{digest}",
+                        "source_meta": {
+                            "pdf_url": target_pdf_url,
+                            "pdf_backend": pdf_backend,
+                            "garbled_text_detected": True,
+                            "fallback_used": True,
+                            "month_header": month_header_text,
+                        },
+                    }
+                )
+        return events
+
+    if allow_pdf_fallback and (garbled_dated_slots or is_garbled_pdf_document(text)):
+        first_date_iso, first_clock, first_end_clock = (
+            garbled_dated_slots[0] if garbled_dated_slots else (None, None, None)
+        )
+        fallback_stem_title = build_pdf_fallback_title(
+            pdf_url=target_pdf_url,
+            venue=active_venue or default_venue,
+            municipality=active_muni or default_municipality,
+            month_header=month_header_text,
+        )
+        clean_loc, resolved_muni = normalize_venue_and_municipality(
+            location=active_venue or default_venue,
+            municipality=active_muni or default_municipality,
+            title=fallback_stem_title,
+            prefer_text_over_default=True,
+        )
+        # Re-render title with normalized venue/municipality if filename revealed the branch town.
+        fallback_title = build_pdf_fallback_title(
+            pdf_url=target_pdf_url,
+            venue=clean_loc or (f"{resolved_muni} Public Library" if resolved_muni and "library" in fallback_stem_title.lower() else None),
+            municipality=resolved_muni or default_municipality,
+            month_header=month_header_text,
+        )
+        start_time = infer_pdf_fallback_start_time(
+            pdf_url=target_pdf_url,
+            month_header=month_header_text,
+            first_date_iso=first_date_iso,
+            first_clock=first_clock,
+        )
+        end_time = f"{first_date_iso}T{first_end_clock}" if first_date_iso and first_end_clock else None
+        digest = hashlib.sha1(str(target_pdf_url).encode("utf-8")).hexdigest()[:12]
+        events.append(
+            {
+                "title": fallback_title,
+                "description": build_pdf_fallback_description(
+                    venue=clean_loc or resolved_muni,
+                    pdf_url=target_pdf_url,
+                ),
+                "start_time": start_time,
+                "end_time": end_time,
+                "location": clean_loc,
+                "municipality": resolved_muni or (default_municipality or None),
+                "province_code": "SK",
+                "source_url": target_pdf_url,
+                "external_uid": f"pdf-schedule-fallback-{digest}",
+                "source_meta": {
+                    "pdf_url": target_pdf_url,
+                    "pdf_backend": pdf_backend,
+                    "garbled_text_detected": True,
+                    "fallback_used": True,
                     "month_header": month_header_text,
                 },
             }
