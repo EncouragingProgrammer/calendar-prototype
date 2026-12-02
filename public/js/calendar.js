@@ -9,6 +9,7 @@ const townBox = document.getElementById('town');
 const ALLOWED_TOWNS = Array.from(townBox.options).map(o => o.value).filter(Boolean);
 const statusEl = document.getElementById('calendar-status');
 const agendaEl = document.getElementById('agenda-view');
+const emptyBannerEl = document.getElementById('calendar-empty-banner');
 const calendarEl = document.getElementById('calendar');
 const icsLink = document.getElementById('ics-subscribe-link');
 const viewButtons = Array.from(document.querySelectorAll('.view-btn'));
@@ -172,6 +173,22 @@ function formatPlaceLabel(event) {
   return base;
 }
 
+function describeActiveFilters() {
+  const parts = [];
+  parts.push(state.category ? `${state.category} events` : 'events');
+  if (state.town) parts.push(`in ${state.town}`);
+  if (state.q.trim()) parts.push(`matching "${state.q.trim()}"`);
+  return parts.join(' ');
+}
+
+function resetCategoryFilter() {
+  state.category = '';
+  syncControlsFromState();
+  syncUrl();
+  updateIcsLink();
+  refreshActiveView();
+}
+
 function clearFilters() {
   state.q = '';
   state.town = '';
@@ -182,7 +199,71 @@ function clearFilters() {
   refreshActiveView();
 }
 
+function clearCalendarEmptyBanner() {
+  if (!emptyBannerEl) return;
+  emptyBannerEl.hidden = true;
+  emptyBannerEl.replaceChildren();
+}
+
+function renderCalendarEmptyBanner(rangeLabel) {
+  if (!emptyBannerEl) return;
+  emptyBannerEl.replaceChildren();
+
+  const hasFilters = Boolean(state.q.trim() || state.town || state.category);
+  const filterDesc = describeActiveFilters();
+
+  const textEl = document.createElement('p');
+  textEl.className = 'empty-filter-banner-text';
+  textEl.textContent = hasFilters
+    ? `No ${filterDesc} in ${rangeLabel}.`
+    : `No events scheduled in ${rangeLabel}.`;
+  emptyBannerEl.appendChild(textEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'empty-filter-banner-actions';
+
+  if (state.category) {
+    const resetCatBtn = document.createElement('button');
+    resetCatBtn.id = 'banner-reset-category-btn';
+    resetCatBtn.type = 'button';
+    resetCatBtn.className = 'btn-primary';
+    resetCatBtn.textContent = 'All Categories';
+    resetCatBtn.addEventListener('click', resetCategoryFilter);
+    actions.appendChild(resetCatBtn);
+  }
+
+  if (state.town || state.q.trim()) {
+    const clearBtn = document.createElement('button');
+    clearBtn.id = 'banner-clear-filters-btn';
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn-secondary';
+    clearBtn.textContent = 'Clear all filters';
+    clearBtn.addEventListener('click', clearFilters);
+    actions.appendChild(clearBtn);
+  }
+
+  const agendaBtn = document.createElement('button');
+  agendaBtn.id = 'banner-switch-agenda-btn';
+  agendaBtn.type = 'button';
+  agendaBtn.className = 'btn-secondary';
+  agendaBtn.textContent = 'View Agenda (All Dates)';
+  agendaBtn.addEventListener('click', () => setView('agenda'));
+  actions.appendChild(agendaBtn);
+
+  if (!hasFilters) {
+    const submitLink = document.createElement('a');
+    submitLink.className = 'btn-primary';
+    submitLink.href = '/submit.html';
+    submitLink.textContent = 'Submit an event';
+    actions.appendChild(submitLink);
+  }
+
+  emptyBannerEl.appendChild(actions);
+  emptyBannerEl.hidden = false;
+}
+
 function renderAgenda(events) {
+  clearCalendarEmptyBanner();
   agendaEl.replaceChildren();
 
   if (!events.length) {
@@ -196,21 +277,40 @@ function renderAgenda(events) {
     actions.className = 'empty-state-actions';
 
     if (hasFilters) {
-      statusEl.textContent = 'No upcoming events match your current filters.';
-      heading.textContent = 'No matching events found';
-      msg.textContent = 'Try adjusting your search keywords, town, or category filter, or submit a community event.';
+      const filterDesc = describeActiveFilters();
+      statusEl.textContent = `No ${filterDesc} in the upcoming Agenda.`;
+      if (state.category) {
+        heading.textContent = `No ${state.category} events found`;
+        msg.textContent = `There are currently 0 ${filterDesc} in the upcoming Agenda. Reset back to All Categories to browse other events, or submit one.`;
+      } else {
+        heading.textContent = 'No matching events found';
+        msg.textContent = `There are currently 0 ${filterDesc} in the upcoming Agenda. Try adjusting your search keywords or town filter, or submit a community event.`;
+      }
       empty.appendChild(heading);
       empty.appendChild(msg);
 
-      const resetBtn = document.createElement('button');
-      resetBtn.type = 'button';
-      resetBtn.className = 'btn-secondary';
-      resetBtn.textContent = 'Clear filters';
-      resetBtn.addEventListener('click', clearFilters);
-      actions.appendChild(resetBtn);
+      if (state.category) {
+        const resetCatBtn = document.createElement('button');
+        resetCatBtn.id = 'reset-category-btn';
+        resetCatBtn.type = 'button';
+        resetCatBtn.className = 'btn-primary';
+        resetCatBtn.textContent = 'All Categories';
+        resetCatBtn.addEventListener('click', resetCategoryFilter);
+        actions.appendChild(resetCatBtn);
+      }
+
+      if (state.town || state.q.trim() || !state.category) {
+        const resetBtn = document.createElement('button');
+        resetBtn.id = 'clear-filters-btn';
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn-secondary';
+        resetBtn.textContent = state.category ? 'Clear all filters' : 'Clear filters';
+        resetBtn.addEventListener('click', clearFilters);
+        actions.appendChild(resetBtn);
+      }
 
       const submitLink = document.createElement('a');
-      submitLink.className = 'btn-primary';
+      submitLink.className = 'btn-secondary';
       submitLink.href = '/submit.html';
       submitLink.textContent = 'Submit an event';
       actions.appendChild(submitLink);
@@ -426,7 +526,19 @@ function ensureCalendar() {
         const res = await fetch(`/api/events?${params}`, { cache: 'no-cache' });
         if (!res.ok) throw new Error('Could not load events');
         const events = await res.json();
-        statusEl.textContent = `Showing ${events.length} ${events.length === 1 ? 'event' : 'events'} in this range`;
+        const rangeLabel = calendar?.view?.title || (state.view === 'month' ? 'this month' : 'this week');
+        const hasFilters = Boolean(state.q.trim() || state.town || state.category);
+        const filterDesc = describeActiveFilters();
+
+        if (!events.length) {
+          statusEl.textContent = hasFilters
+            ? `No ${filterDesc} in ${rangeLabel}.`
+            : `No events scheduled in ${rangeLabel}.`;
+          renderCalendarEmptyBanner(rangeLabel);
+        } else {
+          clearCalendarEmptyBanner();
+          statusEl.textContent = `Showing ${events.length} ${events.length === 1 ? 'event' : 'events'}${hasFilters ? ` matching ${filterDesc}` : ''} in ${rangeLabel}`;
+        }
 
         success(events.map((e, idx) => {
           const catSlug = (ALLOWED_CATEGORIES.includes(e.category) ? e.category : 'Other').toLowerCase();

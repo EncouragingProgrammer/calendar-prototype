@@ -1000,6 +1000,131 @@ finally:
   assert.ok(parsed.auto_titles.includes('Oxbow Pancake Breakfast'));
 });
 
+test('Community category classification avoids substring false positives and normalizes civic/market/festival feeds', async () => {
+  const { classifyCategory, validateEvent } = await import('../services/validation.js');
+
+  // Substring false-positive protection ("starts" != "arts", "brunch" != "run")
+  assert.equal(
+    classifyCategory({
+      title: 'Town Council Meeting',
+      description: 'Public meeting starts at 7 PM with budget discussion.',
+      location: 'Estevan City Hall',
+    }),
+    'Community',
+  );
+  assert.equal(
+    classifyCategory({
+      title: 'Charity Pancake Brunch Fundraiser',
+      description: 'Supports local community programs.',
+      location: 'Legion Hall',
+    }),
+    'Community',
+  );
+
+  for (const title of [
+    'Weyburn Farmers Market',
+    'Canada Day Parade',
+    'Bienfait Summer Festival',
+    'RM of Estevan Public Hearing',
+  ]) {
+    assert.equal(classifyCategory({ title, description: '', location: '' }), 'Community');
+  }
+
+  // validateEvent infers Community when omitted, normalizes Municipal alias, keeps explicit Other, and rejects invalid labels
+  assert.equal(
+    validateEvent({ title: 'Weyburn Farmers Market', start_time: '2027-06-10T10:00' }).category,
+    'Community',
+  );
+  assert.equal(
+    validateEvent({ title: 'Budget Notice', start_time: '2027-06-10T10:00', category: 'Municipal' }).category,
+    'Community',
+  );
+  assert.equal(
+    validateEvent({ title: 'Special Announcement', start_time: '2027-06-10T10:00', category: 'Other' }).category,
+    'Other',
+  );
+  assert.throws(
+    () => validateEvent({ title: 'Bad Category', start_time: '2027-06-10T10:00', category: 'NotARealCategory' }),
+    { status: 400 },
+  );
+
+  const pythonScript = `
+import json
+from python_scraper.filters import classify_category
+from python_scraper.normalizer import normalize_event
+from python_scraper.parsers import parse_ics_events, parse_tribe_json_events
+
+assert classify_category({
+    "title": "Town Council Meeting",
+    "description": "Public meeting starts at 7 PM.",
+    "location": "City Hall",
+}) == "Community"
+assert classify_category({
+    "title": "Charity Pancake Brunch Fundraiser",
+    "description": "Supports the food bank.",
+    "location": "Legion",
+}) == "Community"
+for title in (
+    "Weyburn Farmers Market",
+    "Canada Day Parade",
+    "Bienfait Summer Festival",
+    "RM of Estevan Public Hearing",
+):
+    assert classify_category({"title": title}) == "Community"
+
+tribe_payload = json.dumps({
+    "events": [{
+        "id": 777,
+        "title": "Downtown Market & Gathering",
+        "description": "Saturday event starting downtown.",
+        "start_date": "2027-07-10 09:00:00",
+        "url": "https://example.org/tribe/777",
+        "categories": [{"name": "Uncategorized"}, {"name": "Public Notices"}],
+    }]
+})
+tribe_events = parse_tribe_json_events(tribe_payload, "https://example.org/wp-json/tribe/events/v1/events")
+norm_tribe = normalize_event(tribe_events[0], source_name="Town of Carnduff Events")
+assert norm_tribe["category"] == "Community"
+
+ics_payload = "\\r\\n".join([
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:ics-cat-2027",
+    "DTSTART:20270801T140000",
+    "SUMMARY:Summer Transfer Station Notice",
+    "CATEGORIES:General,Municipal",
+    "URL:https://example.org/oxbow/notice",
+    "END:VEVENT",
+    "END:VCALENDAR",
+])
+ics_events = parse_ics_events(ics_payload, "https://oxbow.prairie.town/events.ics")
+norm_ics = normalize_event(ics_events[0], source_name="Town of Oxbow Events")
+assert norm_ics["category"] == "Community"
+
+# Municipal source fallback vs explicit Sports title
+norm_office = normalize_event(
+    {"title": "Town Office Holiday Hours", "start_time": "2027-12-24T09:00", "source_url": "https://oxbow.prairie.town/events"},
+    source_name="Town of Oxbow Events",
+)
+assert norm_office["category"] == "Community"
+
+norm_hockey = normalize_event(
+    {"title": "Minor Hockey Tournament", "start_time": "2027-11-15T10:00", "source_url": "https://oxbow.prairie.town/events"},
+    source_name="Town of Oxbow Events",
+)
+assert norm_hockey["category"] == "Sports"
+
+print("classification-ok")
+`;
+
+  const { stdout } = await execFileAsync('python', ['-c', pythonScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  assert.match(stdout, /classification-ok/);
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

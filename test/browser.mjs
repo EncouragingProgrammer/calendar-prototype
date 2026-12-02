@@ -182,13 +182,29 @@ try {
   await page.locator('#view-agenda').click();
   await page.locator('#town').selectOption('Estevan');
   await page.waitForFunction(() => window.location.search.includes('town=Estevan'));
+  await page.locator('button.cat-chip[data-category="Arts"]').click();
+  await page.waitForFunction(() => window.location.search.includes('category=Arts'));
+  await page.getByRole('heading', { name: 'No Arts events found' }).waitFor();
+  await page.locator('#reset-category-btn').waitFor({ state: 'visible' });
+  await page.locator('#reset-category-btn').click();
+  await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().waitFor({ state: 'visible' });
+
+  await page.locator('#view-month').click();
+  await page.locator('button.cat-chip[data-category="Sports"]').click();
+  await page.locator('#calendar-empty-banner').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#calendar-empty-banner').textContent(), /Sports/);
+  await page.locator('#banner-reset-category-btn').click();
+  await page.locator('#calendar-empty-banner').waitFor({ state: 'hidden' });
+  await page.locator('#calendar .fc-event-title').filter({ hasText: 'Edited browser event' }).waitFor();
+
+  await page.locator('#view-agenda').click();
   await page.locator('button.cat-chip[data-category="Community"]').click();
   await page.waitForFunction(() => window.location.search.includes('category=Community'));
   const icsSubscribeHref = await page.locator('#ics-subscribe-link').getAttribute('href');
   assert.match(icsSubscribeHref, /town=Estevan/);
   assert.match(icsSubscribeHref, /category=Community/);
 
-  // 4. Event detail navigation, authenticated Admin Queue link, .ics download link, and Schema.org JSON-LD
+  // 4. Event detail navigation, authenticated Admin Queue link, Add to Calendar (Google/Apple/Outlook), and Schema.org JSON-LD
   await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
   await page.locator('#nav-admin-link').waitFor({ state: 'visible' });
@@ -199,8 +215,47 @@ try {
   assert.match(detailTimeText, /\b\d{1,2}:\d{2}\s(?:AM|PM)\b/);
   assert.match(detailScheduleText, /(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}.*\b\d{1,2}:\d{2}\s(?:AM|PM)\b/);
   assert.match(await page.getByRole('link', { name: 'Share on Facebook' }).getAttribute('href'), /sharer.php\?u=/);
-  const icsHref = await page.locator('#event-ics-link').getAttribute('href');
+
+  // Verify Google Calendar, Apple Calendar (.ics), and Outlook links + >=44px tap targets + zero inline styles
+  const googleLink = page.locator('#event-google-cal-link');
+  const icsLink = page.locator('#event-ics-link');
+  const outlookLink = page.locator('#event-outlook-cal-link');
+  await googleLink.waitFor({ state: 'visible' });
+  await icsLink.waitFor({ state: 'visible' });
+  await outlookLink.waitFor({ state: 'visible' });
+
+  for (const link of [googleLink, icsLink, outlookLink]) {
+    const box = await link.boundingBox();
+    assert.ok(box && box.height >= 44 && box.width >= 44, 'Expected >= 44x44px tap target on Add to Calendar button');
+  }
+  assert.equal(await page.locator('[style]').count(), 0, 'Expected zero inline style attributes on event detail page');
+
+  const googleUrl = new URL(await googleLink.getAttribute('href'));
+  assert.equal(`${googleUrl.origin}${googleUrl.pathname}`, 'https://calendar.google.com/calendar/render');
+  assert.equal(googleUrl.searchParams.get('action'), 'TEMPLATE');
+  assert.equal(googleUrl.searchParams.get('text'), 'Edited browser event');
+  assert.equal(googleUrl.searchParams.get('ctz'), 'America/Regina');
+  assert.match(googleUrl.searchParams.get('dates') || '', /^\d{8}T\d{6}\/\d{8}T\d{6}$/);
+  assert.match(googleUrl.searchParams.get('location') || '', /Affinity Place/);
+  assert.match(googleUrl.searchParams.get('details') || '', /\/event\.html\?id=/);
+  assert.equal(await googleLink.getAttribute('target'), '_blank');
+  assert.equal(await googleLink.getAttribute('rel'), 'noopener noreferrer');
+
+  const icsHref = await icsLink.getAttribute('href');
   assert.match(icsHref, /^\/events\/\d+\.ics$/);
+  assert.match(await icsLink.getAttribute('download') || '', /^event-\d+\.ics$/);
+  assert.match(await icsLink.textContent(), /Apple Calendar \(\.ics\)/);
+
+  const outlookUrl = new URL(await outlookLink.getAttribute('href'));
+  assert.equal(`${outlookUrl.origin}${outlookUrl.pathname}`, 'https://outlook.live.com/calendar/0/deeplink/compose');
+  assert.equal(outlookUrl.searchParams.get('rru'), 'addevent');
+  assert.equal(outlookUrl.searchParams.get('subject'), 'Edited browser event');
+  assert.match(outlookUrl.searchParams.get('startdt') || '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  assert.match(outlookUrl.searchParams.get('enddt') || '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  assert.match(outlookUrl.searchParams.get('location') || '', /Affinity Place/);
+  assert.match(outlookUrl.searchParams.get('body') || '', /\/event\.html\?id=/);
+  assert.equal(await outlookLink.getAttribute('target'), '_blank');
+  assert.equal(await outlookLink.getAttribute('rel'), 'noopener noreferrer');
   const detailJsonLd = await page.evaluate(() => {
     const script = document.querySelector('script[type="application/ld+json"]');
     return script ? JSON.parse(script.textContent) : null;

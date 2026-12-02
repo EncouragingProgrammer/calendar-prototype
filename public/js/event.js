@@ -68,6 +68,82 @@ function toReginaIso(localIso) {
   return trimmed;
 }
 
+function formatExportLocation(event) {
+  const province = event.province_code || 'SK';
+  const loc = (event.location || '').trim();
+  const addr = (event.address || '').trim();
+  const muni = (event.municipality || '').trim();
+  const hasVirtual = Boolean(event.virtual_url && /^https?:\/\//i.test(event.virtual_url));
+
+  if (event.attendance_mode === 'online') {
+    const label = loc && !/^online\b/i.test(loc) ? `Online — ${loc}` : 'Online';
+    return hasVirtual ? `${label} (${event.virtual_url})` : label;
+  }
+
+  const parts = [];
+  if (loc) parts.push(loc);
+  if (addr) {
+    parts.push(addr);
+  } else if (muni) {
+    parts.push(`${muni}, ${province}`);
+  }
+  if (!addr && muni && loc && !loc.toLowerCase().includes(muni.toLowerCase()) && !parts.includes(`${muni}, ${province}`)) {
+    parts.push(`${muni}, ${province}`);
+  }
+  if (event.attendance_mode === 'mixed' && hasVirtual) {
+    parts.push(`Online: ${event.virtual_url}`);
+  }
+  return parts.join(', ');
+}
+
+function formatExportDetails(event, pageUrl) {
+  const sections = [];
+  const desc = (event.description || '').trim();
+  if (desc) sections.push(desc);
+  if (event.virtual_url && /^https?:\/\//i.test(event.virtual_url)) {
+    sections.push(`Online Link: ${event.virtual_url}`);
+  }
+  if (pageUrl) {
+    sections.push(`Event details: ${pageUrl}`);
+  }
+  const combined = sections.join('\n\n');
+  if (combined.length <= 1500) return combined;
+  return `${combined.slice(0, 1497).trimEnd()}...`;
+}
+
+function buildGoogleCalendarUrl(event, pageUrl) {
+  const url = new URL('https://calendar.google.com/calendar/render');
+  url.searchParams.set('action', 'TEMPLATE');
+  url.searchParams.set('text', event.title || 'Community Event');
+  const dates = window.CalendarDates.formatGoogleCalendarDates(event.start_time, event.end_time);
+  if (dates) url.searchParams.set('dates', dates);
+  url.searchParams.set('ctz', event.timezone || 'America/Regina');
+  const details = formatExportDetails(event, pageUrl);
+  if (details) url.searchParams.set('details', details);
+  const location = formatExportLocation(event);
+  if (location) url.searchParams.set('location', location);
+  if (event.rrule) {
+    const cleanRule = String(event.rrule).trim().replace(/^RRULE:/i, '');
+    if (cleanRule) url.searchParams.set('recur', `RRULE:${cleanRule}`);
+  }
+  return url.toString();
+}
+
+function buildOutlookCalendarUrl(event, pageUrl) {
+  const url = new URL('https://outlook.live.com/calendar/0/deeplink/compose');
+  const { startDate, endDate } = window.CalendarDates.getExportTimeRange(event.start_time, event.end_time);
+  url.searchParams.set('path', '/calendar/action/compose');
+  url.searchParams.set('rru', 'addevent');
+  url.searchParams.set('subject', event.title || 'Community Event');
+  if (startDate) url.searchParams.set('startdt', window.CalendarDates.formatOutlookIsoUtc(startDate));
+  if (endDate) url.searchParams.set('enddt', window.CalendarDates.formatOutlookIsoUtc(endDate));
+  const body = formatExportDetails(event, pageUrl);
+  if (body) url.searchParams.set('body', body);
+  const location = formatExportLocation(event);
+  if (location) url.searchParams.set('location', location);
+  return url.toString();
+}
+
 function syncClientJsonLd(e) {
   if (document.querySelector('script[type="application/ld+json"]')) return;
 
@@ -152,6 +228,8 @@ async function load() {
 
   const shareUrl = encodeURIComponent(window.location.href);
   const shareText = encodeURIComponent(`${e.title} — ${fullDateTimeRange}`);
+  const googleCalUrl = buildGoogleCalendarUrl(e, window.location.href);
+  const outlookCalUrl = buildOutlookCalendarUrl(e, window.location.href);
 
   box.innerHTML = `
     ${e.photo_url ? `
@@ -235,32 +313,49 @@ async function load() {
     ` : ''}
 
     <div class="event-detail-actions">
-      <a id="event-ics-link" class="btn-primary" href="/events/${esc(e.id)}.ics" download="event-${esc(e.id)}.ics">
-        ${iconMarkup('<rect x="2" y="3" width="12" height="11" rx="2" /><path d="M5 1.5v3M11 1.5v3M2 6.5h12" />')}
-        <span>Add to Calendar (.ics)</span>
-      </a>
+      <div class="add-to-calendar" role="group" aria-labelledby="add-to-calendar-heading">
+        <span id="add-to-calendar-heading" class="add-to-calendar-label">Add to Calendar</span>
+        <div class="add-to-calendar-links">
+          <a id="event-google-cal-link" class="cal-export-btn" href="${esc(googleCalUrl)}" target="_blank" rel="noopener noreferrer">
+            ${iconMarkup('<rect x="2" y="3" width="12" height="11" rx="2" /><path d="M5 1.5v3M11 1.5v3M2 6.5h12" />')}
+            <span>Google Calendar</span>
+          </a>
 
-      ${navigator.share ? `
-        <button type="button" id="native-share-btn" class="btn-secondary">Share Event</button>
-      ` : ''}
+          <a id="event-ics-link" class="cal-export-btn" href="/events/${esc(e.id)}.ics" download="event-${esc(e.id)}.ics">
+            ${iconMarkup('<rect x="2" y="3" width="12" height="11" rx="2" /><path d="M5 1.5v3M11 1.5v3M2 6.5h12M8 8.5v3.5M6.5 10.5 8 12l1.5-1.5" />')}
+            <span>Apple Calendar (.ics)</span>
+          </a>
 
-      <a class="share-btn share-btn-facebook"
-         href="https://www.facebook.com/sharer/sharer.php?u=${shareUrl}" target="_blank" rel="noopener noreferrer" aria-label="Share on Facebook">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z"/>
-        </svg>
-        <span>Share</span>
-      </a>
+          <a id="event-outlook-cal-link" class="cal-export-btn" href="${esc(outlookCalUrl)}" target="_blank" rel="noopener noreferrer">
+            ${iconMarkup('<rect x="2" y="3" width="12" height="11" rx="2" /><path d="M5 1.5v3M11 1.5v3M2 6.5h12" />')}
+            <span>Outlook</span>
+          </a>
+        </div>
+      </div>
 
-      <a class="share-btn share-btn-x"
-         href="https://twitter.com/intent/tweet?url=${shareUrl}&text=${shareText}" target="_blank" rel="noopener noreferrer" aria-label="Post on X">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
-        </svg>
-        <span>Post</span>
-      </a>
+      <div class="event-detail-share" role="group" aria-label="Share event">
+        ${navigator.share ? `
+          <button type="button" id="native-share-btn" class="btn-secondary">Share Event</button>
+        ` : ''}
 
-      <button type="button" id="copy-link-btn" class="btn-secondary">Copy Link</button>
+        <a class="share-btn share-btn-facebook"
+           href="https://www.facebook.com/sharer/sharer.php?u=${shareUrl}" target="_blank" rel="noopener noreferrer" aria-label="Share on Facebook">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z"/>
+          </svg>
+          <span>Share</span>
+        </a>
+
+        <a class="share-btn share-btn-x"
+           href="https://twitter.com/intent/tweet?url=${shareUrl}&text=${shareText}" target="_blank" rel="noopener noreferrer" aria-label="Post on X">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+          </svg>
+          <span>Post</span>
+        </a>
+
+        <button type="button" id="copy-link-btn" class="btn-secondary">Copy Link</button>
+      </div>
     </div>
   `;
 

@@ -301,6 +301,42 @@ def _extract_organizer_name(org_val):
     return None
 
 
+def _dedupe_categories(values):
+    seen = set()
+    result = []
+    for raw in values:
+        cleaned = clean_html_text(raw)
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            result.append(cleaned)
+    return result
+
+
+def _collect_jsonld_categories(node):
+    hints = []
+    node_type = node.get("@type")
+    for t in (node_type if isinstance(node_type, list) else [node_type]):
+        if isinstance(t, str) and t.strip() and t.strip() != "Event":
+            hints.append(t.strip())
+
+    for key in ("category", "keywords", "about"):
+        val = node.get(key)
+        if isinstance(val, list):
+            for item in val:
+                if isinstance(item, dict):
+                    hints.append(item.get("name"))
+                elif isinstance(item, str):
+                    hints.extend(part for part in item.split(","))
+        elif isinstance(val, dict):
+            hints.append(val.get("name"))
+        elif isinstance(val, str):
+            hints.extend(part for part in val.split(","))
+    return _dedupe_categories(hints)
+
+
 def parse_jsonld_events(html_text, default_source_url):
     """Extract Schema.org Event objects from <script type='application/ld+json'> tags."""
     parser = _JsonLdScriptParser()
@@ -318,6 +354,7 @@ def parse_jsonld_events(html_text, default_source_url):
             attendance_mode = _map_attendance_mode(node.get("eventAttendanceMode"))
             if loc_info["virtual_url"] and attendance_mode == "offline":
                 attendance_mode = "online"
+            raw_categories = _collect_jsonld_categories(node)
             events.append(
                 {
                     "title": clean_html_text(node.get("name")),
@@ -330,6 +367,8 @@ def parse_jsonld_events(html_text, default_source_url):
                     "province_code": loc_info["province_code"],
                     "attendance_mode": attendance_mode,
                     "virtual_url": loc_info["virtual_url"],
+                    "category": raw_categories[0] if raw_categories else None,
+                    "categories": raw_categories,
                     "event_status": _map_schema_status(node.get("eventStatus")),
                     "photo_url": _extract_image_url(node.get("image")),
                     "contact_name": _extract_organizer_name(node.get("organizer")),
@@ -373,14 +412,17 @@ def parse_tribe_json_events(json_text, default_source_url):
             address = ", ".join(addr_parts) if addr_parts else None
             municipality = extract_municipality(city, location, address)
 
-        categories = item.get("categories") or []
-        cat_name = None
-        if isinstance(categories, list) and categories:
-            first_cat = categories[0]
-            if isinstance(first_cat, dict):
-                cat_name = clean_html_text(first_cat.get("name"))
-            elif isinstance(first_cat, str):
-                cat_name = clean_html_text(first_cat)
+        raw_hints = []
+        for field in ("categories", "tags"):
+            entries = item.get(field) or []
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict):
+                        raw_hints.append(entry.get("name") or entry.get("slug"))
+                    elif isinstance(entry, str):
+                        raw_hints.append(entry)
+        raw_categories = _dedupe_categories(raw_hints)
+        cat_name = raw_categories[0] if raw_categories else None
 
         website = (item.get("website") or "").strip() or None
         is_virtual = bool(item.get("is_virtual"))
@@ -401,6 +443,7 @@ def parse_tribe_json_events(json_text, default_source_url):
                 "attendance_mode": attendance_mode,
                 "virtual_url": virtual_url,
                 "category": cat_name,
+                "categories": raw_categories,
                 "photo_url": _extract_image_url(item.get("image")),
                 "contact_name": _extract_organizer_name(item.get("organizer")),
                 "source_url": item.get("url") or default_source_url,
@@ -460,6 +503,7 @@ def parse_ics_events(ics_text, default_source_url):
             continue
         if stripped == "END:VEVENT":
             if current is not None:
+                categories = _dedupe_categories(current.get("CATEGORIES_LIST") or [])
                 events.append(
                     {
                         "title": current.get("SUMMARY"),
@@ -467,7 +511,8 @@ def parse_ics_events(ics_text, default_source_url):
                         "start_time": current.get("DTSTART"),
                         "end_time": current.get("DTEND"),
                         "location": current.get("LOCATION"),
-                        "category": current.get("CATEGORIES"),
+                        "category": categories[0] if categories else None,
+                        "categories": categories,
                         "event_status": _map_schema_status(current.get("STATUS")),
                         "rrule": current.get("RRULE"),
                         "source_url": current.get("URL") or default_source_url,
@@ -491,7 +536,8 @@ def parse_ics_events(ics_text, default_source_url):
         if prop in {"DTSTART", "DTEND"}:
             current[prop] = _parse_ics_datetime(value, params)
         elif prop == "CATEGORIES":
-            current[prop] = _unescape_ics_text(value).split(",")[0].strip()
+            cat_items = [_unescape_ics_text(item).strip() for item in value.split(",")]
+            current.setdefault("CATEGORIES_LIST", []).extend(item for item in cat_items if item)
         elif prop in {"SUMMARY", "DESCRIPTION", "LOCATION"}:
             current[prop] = _unescape_ics_text(value).strip()
         elif prop in {"UID", "URL", "STATUS", "RRULE"}:

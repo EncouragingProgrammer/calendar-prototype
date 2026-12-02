@@ -90,7 +90,13 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
     if photo_url and not photo_url.startswith(("http://", "https://")):
         photo_url = None
     contact_name = (raw.get("contact_name") or "").strip() or None
-    category = classify_category({**raw, "title": cleaned_title})
+    effective_license = raw.get("license_type") or license_type
+    category = classify_category({
+        **raw,
+        "title": cleaned_title,
+        "source_name": source_name,
+        "license_type": effective_license,
+    })
 
     normalized = {
         "title": cleaned_title or raw.get("title"),
@@ -113,7 +119,7 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
         "source_url": (raw.get("source_url") or "").strip(),
         "external_source_id": raw.get("external_source_id") or external_source_id,
         "external_uid": raw.get("external_uid"),
-        "license_type": raw.get("license_type") or license_type,
+        "license_type": effective_license,
         "dedup_fingerprint": compute_dedup_fingerprint(
             cleaned_title or raw.get("title") or "",
             municipality,

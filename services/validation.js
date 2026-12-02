@@ -29,6 +29,130 @@ export const ATTENDANCE_MODES = ['offline', 'online', 'mixed'];
 export const EVENT_STATUSES = ['scheduled', 'cancelled', 'postponed', 'rescheduled'];
 export const LICENSE_TYPES = ['first_party_submission', 'written_partner_agreement', 'open_municipal_feed'];
 
+const CANONICAL_CATEGORY_LOWER = Object.fromEntries(CATEGORIES.map(c => [c.toLowerCase(), c]));
+
+const CATEGORY_ALIASES = {
+  Community: [
+    'community', 'community events', 'community event', 'municipal', 'municipal notice',
+    'municipal notices', 'municipal events', 'town', 'town events', 'town calendar',
+    'town council', 'council', 'civic', 'civic events', 'public notice', 'public notices',
+    'public meeting', 'public meetings', 'government', 'local', 'local events', 'market',
+    'markets', 'farmers market', "farmer's market", 'festival', 'festivals', 'fundraiser',
+    'fundraisers', 'charity', 'parade', 'parades', 'networking', 'seniors', 'volunteer',
+    'library', 'workshop', 'workshops', 'education', 'meetings', 'meeting', 'agm',
+    'social', 'socialevent', 'foodevent', 'saleevent', 'educationevent', 'general',
+    'events', 'notice', 'notices',
+  ],
+  Arts: [
+    'arts', 'art', 'arts & culture', 'arts and culture', 'culture', 'music',
+    'concert', 'concerts', 'theatre', 'theater', 'visual arts', 'performing arts',
+    'exhibition', 'exhibitions', 'gallery', 'film', 'musicevent', 'theaterevent',
+    'visualartsevent', 'danceevent', 'comedyevent',
+  ],
+  Sports: [
+    'sports', 'sport', 'recreation', 'athletics', 'hockey', 'curling', 'fitness',
+    'golf', 'rodeo', 'sportsevent',
+  ],
+  Family: [
+    'family', 'family friendly', 'family-friendly', 'kids', 'children', 'youth',
+    'kids & family', 'family & kids',
+  ],
+};
+
+const ALIAS_LOOKUP = new Map();
+for (const [cat, aliases] of Object.entries(CATEGORY_ALIASES)) {
+  for (const alias of aliases) ALIAS_LOOKUP.set(alias, cat);
+}
+
+const CATEGORY_KEYWORDS = [
+  ['Sports', [
+    'hockey', 'curling', 'skating', 'skate', 'soccer', 'basketball',
+    'baseball', 'softball', 'rodeo', 'tournament', 'marathon', '5k',
+    '10k', 'fun run', 'road race', 'golf', 'volleyball', 'fitness',
+    'yoga', 'swimming', 'pickleball', 'bowling', 'lacrosse', 'football',
+    'wrestling', 'gymnastics', 'shinny', 'bonspiel',
+  ]],
+  ['Arts', [
+    'concert', 'concerts', 'music', 'musical', 'acoustic', 'jam session',
+    'open mic', 'theatre', 'theater', 'art', 'arts', 'gallery',
+    'painting', 'pottery', 'clay', 'ceramics', 'sculpture', 'film',
+    'cinema', 'choir', 'symphony', 'orchestra', 'museum', 'poetry',
+    'author reading', 'comedy show', 'dance recital', 'ballet', 'beadwork',
+  ]],
+  ['Family', [
+    'family', 'families', 'kids', 'kid-friendly', 'children', 'youth',
+    'storytime', 'story time', 'toddler', 'preschool', 'santa',
+    'carnival', 'playground', 'easter', 'halloween', 'trick or treat',
+    'day camp', 'summer camp', 'kids craft', 'family craft', 'craft afternoon',
+  ]],
+  ['Community', [
+    'community', 'council', 'municipal', 'municipality', 'civic',
+    'town hall', 'public hearing', 'public notice', 'public meeting',
+    'open house', 'bylaw', 'election', 'committee', 'board meeting',
+    'agm', 'annual general meeting', 'garbage', 'recycling',
+    'transfer station', 'water main', 'street sweeping', 'snow removal',
+    'town office', 'village office', 'rm office', 'chamber of commerce',
+    'farmers market', "farmer's market", 'market', 'trade show',
+    'craft sale', 'bake sale', 'garage sale', 'rummage sale',
+    'swap meet', 'festival', 'fair', 'exhibition', 'parade',
+    'celebration', 'canada day', 'remembrance day', 'memorial',
+    'ceremony', 'heritage', 'cultural', 'round dance', 'powwow',
+    'pow wow', 'fundraiser', 'fundraising', 'charity', 'benefit',
+    'telethon', 'food bank', 'blood donor', 'donation', 'volunteer',
+    'feast', 'supper', 'pancake breakfast', 'breakfast', 'brunch',
+    'luncheon', 'banquet', 'gala', 'potluck', 'bbq', 'barbecue',
+    'picnic', 'tea', 'social', 'gathering', 'bingo', 'chase the ace',
+    'raffle', 'auction', 'legion', 'rotary', 'lions club', 'kinette',
+    'kinsmen', 'elks', 'knights of columbus', '4-h', 'seniors',
+    'senior centre', 'senior center', 'library', 'workshop', 'webinar',
+    'seminar', 'info session', 'information session', 'job fair',
+    'career fair', 'cleanup', 'clean-up', 'neighbourhood',
+    'neighborhood', 'block party',
+  ]],
+];
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const CATEGORY_PATTERNS = CATEGORY_KEYWORDS.map(([category, keywords]) => {
+  const escaped = [...keywords].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|');
+  return [category, new RegExp(`(?<![a-z0-9])(?:${escaped})(?![a-z0-9])`, 'i')];
+});
+
+const MUNICIPAL_SOURCE_RE = /(?:town of |village of |city of |rm of |rural municipality|prairie\.town|municipality|first nation)/i;
+const ARTS_SOURCE_RE = /(?:arts council|art gallery|museum)/i;
+
+export function normalizeCategoryLabel(raw) {
+  const cleaned = String(raw || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!cleaned || cleaned === 'uncategorized' || cleaned === 'other' || cleaned === 'none') {
+    return null;
+  }
+  if (CANONICAL_CATEGORY_LOWER[cleaned]) return CANONICAL_CATEGORY_LOWER[cleaned];
+  if (ALIAS_LOOKUP.has(cleaned)) return ALIAS_LOOKUP.get(cleaned);
+  return null;
+}
+
+export function classifyCategory(event) {
+  const hints = [];
+  if (event?.category) hints.push(event.category);
+  if (Array.isArray(event?.categories)) hints.push(...event.categories);
+  for (const hint of hints) {
+    const normalized = normalizeCategoryLabel(hint);
+    if (normalized && normalized !== 'Other') return normalized;
+  }
+
+  const haystack = `${event?.title || ''} ${event?.description || ''} ${event?.location || ''}`.toLowerCase();
+  for (const [category, pattern] of CATEGORY_PATTERNS) {
+    if (pattern.test(haystack)) return category;
+  }
+
+  const sourceText = `${event?.source_name || ''} ${event?.source_url || ''}`;
+  if (MUNICIPAL_SOURCE_RE.test(sourceText)) return 'Community';
+  if (ARTS_SOURCE_RE.test(sourceText)) return 'Arts';
+  return 'Other';
+}
+
 export function invalid(message) {
   return Object.assign(new Error(message), { status: 400 });
 }
@@ -96,8 +220,24 @@ export function validateEvent(body) {
   ]) {
     event[name] = text(body[name], name, name === 'description' ? 10000 : 300, name === 'title');
   }
-  event.category ||= 'Other';
-  if (!CATEGORIES.includes(event.category)) throw invalid('Choose a supported category');
+  const rawCategory = event.category;
+  if (rawCategory) {
+    const exactMatch = CANONICAL_CATEGORY_LOWER[rawCategory.toLowerCase()];
+    if (exactMatch) {
+      event.category = exactMatch;
+    } else {
+      const aliasMatch = normalizeCategoryLabel(rawCategory);
+      if (!aliasMatch) throw invalid('Choose a supported category');
+      event.category = aliasMatch;
+    }
+  } else {
+    event.category = classifyCategory({
+      ...event,
+      categories: body?.categories,
+      source_name: body?.source_name,
+      source_url: body?.source_url,
+    });
+  }
 
   event.municipality = normalizeMunicipality(event.municipality, event.location, event.address);
 

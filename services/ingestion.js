@@ -1,18 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import * as repository from '../repositories/eventRepository.js';
-import { validateEvent, text, invalid } from './validation.js';
+import { validateEvent, text, invalid, classifyCategory } from './validation.js';
 
+export { classifyCategory };
 export const REQUIRED_FIELDS = ['title', 'start_time', 'source_url'];
 export const BLOCKED_WORDS = ['buy cheap', 'casino', 'crypto giveaway'];
 
 const STATUS_PREFIX_RE = /^\s*(?:\[(cancelled|canceled|postponed|rescheduled)\]|(cancelled|canceled|postponed|rescheduled)\s*[:\-–—])\s*/i;
-
-const CATEGORY_KEYWORDS = [
-  ['Sports', ['hockey', 'curling', 'skating', 'skate', 'soccer', 'basketball', 'baseball', 'softball', 'rodeo', 'tournament', 'marathon', '5k', 'run', 'golf', 'volleyball', 'fitness']],
-  ['Arts', ['concert', 'music', 'acoustic', 'jam', 'theatre', 'theater', 'art', 'gallery', 'painting', 'pottery', 'film', 'choir', 'symphony', 'museum', 'poetry', 'open mic']],
-  ['Family', ['family', 'kids', 'children', 'youth', 'storytime', 'craft', 'santa', 'carnival', 'playground', 'easter', 'halloween', 'farmers market', 'market']],
-  ['Community', ['community', 'council', 'town hall', 'fundraiser', 'feast', 'supper', 'bingo', 'volunteer', 'legion', 'workshop', 'webinar', 'library', 'festival', 'round dance', 'powwow']],
-];
 
 export function parseIsoTimestamp(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
@@ -55,18 +49,6 @@ export function extractEventStatus(title, description = '') {
   return { event_status: 'scheduled', title: rawTitle };
 }
 
-export function classifyCategory(event) {
-  const current = typeof event?.category === 'string' ? event.category.trim() : '';
-  if (current && current !== 'Other' && ['Arts', 'Community', 'Family', 'Sports'].includes(current)) {
-    return current;
-  }
-  const haystack = `${event?.title || ''} ${event?.description || ''} ${event?.location || ''}`.toLowerCase();
-  for (const [category, keywords] of CATEGORY_KEYWORDS) {
-    if (keywords.some(keyword => haystack.includes(keyword))) return category;
-  }
-  return current || 'Other';
-}
-
 export function keepEvent(event, { allowPast = false, now = new Date() } = {}) {
   for (const field of REQUIRED_FIELDS) {
     if (typeof event?.[field] !== 'string' || !event[field].trim()) {
@@ -91,11 +73,12 @@ export function keepEvent(event, { allowPast = false, now = new Date() } = {}) {
 
 export function ingestEvent(raw) {
   const extracted = extractEventStatus(raw.title, raw.description);
+  const sourceName = text(raw.source_name, 'source_name', 300, true);
   const prepared = {
     ...raw,
     title: extracted.title,
     event_status: raw.event_status || extracted.event_status,
-    category: classifyCategory(raw),
+    category: classifyCategory({ ...raw, title: extracted.title, source_name: sourceName }),
   };
   const event = validateEvent(prepared);
   if (typeof raw.photo_url === 'string' && /^https?:\/\//i.test(raw.photo_url.trim())) {
@@ -106,7 +89,6 @@ export function ingestEvent(raw) {
       // Ignore invalid external image URLs on automated ingest.
     }
   }
-  const sourceName = text(raw.source_name, 'source_name', 300, true);
   const url = text(raw.source_url, 'source_url', 2000, true);
   if (!/^https?:\/\//.test(url)) throw invalid('Source URL must use HTTP or HTTPS');
   new URL(url);
@@ -178,7 +160,7 @@ export function ingestBatch(payload) {
         ...raw,
         title: extracted.title,
         event_status: raw.event_status || extracted.event_status,
-        category: classifyCategory(raw),
+        category: classifyCategory({ ...raw, title: extracted.title, source_name: sourceName }),
       };
       const event = validateEvent(prepared);
       if (typeof raw.photo_url === 'string' && /^https?:\/\//i.test(raw.photo_url.trim())) {

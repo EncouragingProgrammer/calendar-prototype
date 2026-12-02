@@ -39,6 +39,17 @@
     timeZone: TIME_ZONE,
   });
 
+  const COMPACT_DATETIME_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: TIME_ZONE,
+  });
+
   function parseEventDate(input) {
     if (input instanceof Date) {
       return Number.isNaN(input.getTime()) ? null : input;
@@ -140,6 +151,44 @@
     };
   }
 
+  function addMinutesToDate(date, minutes) {
+    return new Date(date.getTime() + minutes * 60000);
+  }
+
+  function getExportTimeRange(startInput, endInput) {
+    const startDate = parseEventDate(startInput);
+    if (!startDate) return { startDate: null, endDate: null };
+    const parsedEnd = parseEventDate(endInput);
+    const endDate = parsedEnd && parsedEnd > startDate
+      ? parsedEnd
+      : addMinutesToDate(startDate, 60);
+    return { startDate, endDate };
+  }
+
+  function formatReginaCompactDateTime(input) {
+    const date = parseEventDate(input);
+    if (!date) return '';
+    const parts = COMPACT_DATETIME_PARTS_FORMATTER.formatToParts(date);
+    const map = {};
+    for (const part of parts) {
+      if (part.type !== 'literal') map[part.type] = part.value;
+    }
+    const hour = map.hour === '24' ? '00' : map.hour;
+    return `${map.year}${map.month}${map.day}T${hour}${map.minute}${map.second}`;
+  }
+
+  function formatGoogleCalendarDates(startInput, endInput) {
+    const { startDate, endDate } = getExportTimeRange(startInput, endInput);
+    if (!startDate || !endDate) return '';
+    return `${formatReginaCompactDateTime(startDate)}/${formatReginaCompactDateTime(endDate)}`;
+  }
+
+  function formatOutlookIsoUtc(input) {
+    const date = parseEventDate(input);
+    if (!date) return '';
+    return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  }
+
   window.CalendarDates = {
     TIME_ZONE,
     parseEventDate,
@@ -149,5 +198,10 @@
     formatTimeRange,
     formatDateTimeRange,
     getDateTileParts,
+    addMinutesToDate,
+    getExportTimeRange,
+    formatReginaCompactDateTime,
+    formatGoogleCalendarDates,
+    formatOutlookIsoUtc,
   };
 })();
