@@ -1,10 +1,9 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { createCollectorState } from './collectorState.js';
 import { startScrapeRun, finishScrapeRun } from './eventService.js';
 
-const execFileAsync = promisify(execFile);
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 function parseCollectorJson(stdout) {
@@ -21,28 +20,93 @@ function parseCollectorJson(stdout) {
   return null;
 }
 
+function runStreamingPythonCollector(args, { cwd, env, timeoutMs, onStderrLine }) {
+  return new Promise(resolve => {
+    const child = spawn('python', args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let stderrCarry = '';
+    let settled = false;
+    let exitError = null;
+
+    const flushLine = line => {
+      if (typeof onStderrLine === 'function' && line.trim()) {
+        onStderrLine(line);
+      }
+    };
+
+    const finish = err => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (stderrCarry) {
+        flushLine(stderrCarry);
+        stderrCarry = '';
+      }
+      resolve({ stdout, stderr, exitError: err || exitError });
+    };
+
+    const timer = setTimeout(() => {
+      const timeoutErr = new Error(`Collector process timed out after ${timeoutMs}ms`);
+      exitError = timeoutErr;
+      try {
+        child.kill();
+      } catch {
+        // Ignore cleanup kill errors on exited processes.
+      }
+      finish(timeoutErr);
+    }, timeoutMs);
+
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', chunk => {
+      stdout += chunk;
+    });
+
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', chunk => {
+      stderr += chunk;
+      stderrCarry += chunk;
+      const parts = stderrCarry.split(/\r?\n/);
+      stderrCarry = parts.pop() || '';
+      for (const line of parts) flushLine(line);
+    });
+
+    child.on('error', err => {
+      exitError = err;
+      finish(err);
+    });
+
+    child.on('close', code => {
+      if (code !== 0 && !exitError) {
+        exitError = new Error(`Collector exited with code ${code}`);
+      }
+      finish(exitError);
+    });
+  });
+}
+
 export function createCollectorRunner({ ingestApiKey, execCollector } = {}) {
-  let running = false;
-  let startedAt = null;
-  let finishedAt = null;
-  let lastResult = null;
-  let lastError = null;
+  const state = createCollectorState();
 
   async function runCollector(req) {
-    if (running) {
+    if (state.getSnapshot().running) {
       throw Object.assign(
         new Error('Collector is already running. Please wait for the current run to finish.'),
         { status: 409 },
       );
     }
 
-    running = true;
-    startedAt = new Date().toISOString();
-    lastError = null;
+    state.beginRun();
     const runId = startScrapeRun('Python Collector');
     const localPort = req.socket?.localPort || Number(process.env.PORT || 3000);
     const localIngestUrl = `http://127.0.0.1:${localPort}/api/ingest`;
     const activeKey = ingestApiKey || process.env.INGEST_API_KEY || '';
+    const timeoutMs = Number(process.env.COLLECTOR_TIMEOUT_MS || 180000);
 
     try {
       let stdout = '';
@@ -51,20 +115,25 @@ export function createCollectorRunner({ ingestApiKey, execCollector } = {}) {
 
       try {
         if (typeof execCollector === 'function') {
-          ({ stdout = '', stderr = '' } = await execCollector(req));
+          ({ stdout = '', stderr = '' } = await execCollector(req, {
+            log: (line, level) => state.appendLog(line, level),
+          }));
+          for (const line of String(stderr || '').split(/\r?\n/)) {
+            if (line.trim()) state.appendLog(line);
+          }
         } else {
-          ({ stdout, stderr } = await execFileAsync(
-            'python',
+          ({ stdout, stderr, exitError } = await runStreamingPythonCollector(
             ['-m', 'python_scraper.run', '--json', '--api-url', localIngestUrl],
             {
               cwd: repoRoot,
-              encoding: 'utf8',
-              timeout: Number(process.env.COLLECTOR_TIMEOUT_MS || 180000),
+              timeoutMs,
               env: {
                 ...process.env,
+                PYTHONUNBUFFERED: '1',
                 INGEST_API_KEY: activeKey,
                 COLLECTOR_MANAGED_RUN: '1',
               },
+              onStderrLine: line => state.appendLog(line),
             },
           ));
         }
@@ -77,8 +146,7 @@ export function createCollectorRunner({ ingestApiKey, execCollector } = {}) {
       const parsed = parseCollectorJson(stdout);
       if (!parsed) {
         const message = (stderr || exitError?.message || 'Collector failed to produce a JSON summary').trim();
-        lastError = message;
-        finishedAt = new Date().toISOString();
+        state.failRun(message);
         finishScrapeRun(runId, { added: 0, updated: 0, skipped: 0 }, [message]);
         throw Object.assign(new Error(message), { status: 500 });
       }
@@ -138,26 +206,22 @@ export function createCollectorRunner({ ingestApiKey, execCollector } = {}) {
         sources,
         message: parsed.message || 'Collector run completed.',
       };
-      lastResult = summary;
-      finishedAt = new Date().toISOString();
+      state.completeRun(summary);
 
       return {
         ...summary,
         stdout: String(stdout || '').trim(),
         stderr: stderrText,
       };
-    } finally {
-      running = false;
+    } catch (err) {
+      if (state.getSnapshot().running) {
+        state.failRun(err?.message || 'Collector run failed');
+      }
+      throw err;
     }
   }
 
-  runCollector.getStatus = () => ({
-    running,
-    startedAt,
-    finishedAt,
-    lastResult,
-    lastError,
-  });
+  runCollector.getStatus = () => state.getSnapshot();
 
   return runCollector;
 }

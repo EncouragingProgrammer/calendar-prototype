@@ -18,6 +18,7 @@ const undoToastMessage = document.getElementById('undo-toast-message');
 const undoActionBtn = document.getElementById('undo-action-btn');
 const undoDismissBtn = document.getElementById('undo-dismiss-btn');
 const collectorSourcesEl = document.getElementById('collector-sources');
+const collectorLivePanelEl = document.getElementById('collector-live-panel');
 
 const INTERNAL_METADATA_FIELDS = new Set([
   'raw_payload_json',
@@ -38,9 +39,6 @@ const selectedIds = new Set();
 const expandedDescriptionIds = new Set();
 const expandedSkippedRunIds = new Set();
 let pendingUndoItems = null;
-let collectorRunning = false;
-let collectorPollTimer = null;
-let waitingForExternalRun = false;
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
@@ -189,12 +187,25 @@ function renderQueue() {
     : '<p>No events in this view.</p>';
   queue.innerHTML = visibleEvents.length ? visibleEvents.map(event => {
     const formattedDateTime = window.CalendarDates.formatDateTimeRange(event.start_time, event.end_time);
-    const metaParts = [];
-    if (event.location) metaParts.push(event.location);
-    if (event.municipality) metaParts.push(`${event.municipality}, ${event.province_code || 'SK'}`);
-    if (event.category) metaParts.push(event.category);
-    if (event.attendance_mode && event.attendance_mode !== 'offline') metaParts.push(event.attendance_mode);
-    if (event.event_status && event.event_status !== 'scheduled') metaParts.push(`Status: ${event.event_status}`);
+    const placeTextParts = [];
+    if (event.location) placeTextParts.push(event.location);
+    if (event.address && !String(event.location || '').toLowerCase().includes(event.address.toLowerCase())) {
+      placeTextParts.push(event.address);
+    }
+    if (event.municipality) placeTextParts.push(`${event.municipality}, ${event.province_code || 'SK'}`);
+    const placeText = placeTextParts.join(' · ');
+    const mapUrl = window.CalendarMaps?.buildMapUrl ? window.CalendarMaps.buildMapUrl(event) : '';
+    const metaSegments = [];
+    if (placeText) {
+      metaSegments.push(
+        mapUrl
+          ? `<a class="event-map-link" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer">${esc(placeText)} ↗</a>`
+          : esc(placeText),
+      );
+    }
+    if (event.category) metaSegments.push(esc(event.category));
+    if (event.attendance_mode && event.attendance_mode !== 'offline') metaSegments.push(esc(event.attendance_mode));
+    if (event.event_status && event.event_status !== 'scheduled') metaSegments.push(esc(`Status: ${event.event_status}`));
     const dupMatches = Array.isArray(event.duplicate_matches) ? event.duplicate_matches : [];
     const checkedAttr = selectedIds.has(event.id) ? ' checked' : '';
 
@@ -205,7 +216,7 @@ function renderQueue() {
         <div class="review-card-heading">
           <h3>${esc(event.title)}</h3>
           <p class="review-card-datetime">${esc(formattedDateTime)}</p>
-          ${metaParts.length ? `<p class="meta review-card-meta">${esc(metaParts.join(' · '))}</p>` : ''}
+          ${metaSegments.length ? `<p class="meta review-card-meta">${metaSegments.join(' · ')}</p>` : ''}
         </div>
       </div>
       ${renderProvenance(event)}
@@ -359,144 +370,15 @@ async function loadImports() {
   renderScrapeRuns(runs);
 }
 
-function setCollectorRunningUI(isRunning, statusMessage = null) {
-  collectorRunning = Boolean(isRunning);
-  if (runCollectorBtn) {
-    runCollectorBtn.disabled = collectorRunning;
-    runCollectorBtn.classList.toggle('is-running', collectorRunning);
-    runCollectorBtn.setAttribute('aria-busy', String(collectorRunning));
-    const nextLabel = collectorRunning ? 'Running collector...' : 'Run Collector Now';
-    if (runCollectorLabelEl) {
-      runCollectorLabelEl.textContent = nextLabel;
-    } else {
-      runCollectorBtn.textContent = nextLabel;
-    }
-  }
-  if (statusMessage !== null) {
-    statusEl.textContent = statusMessage;
-  }
-}
-
-function stopCollectorPolling() {
-  if (collectorPollTimer !== null) {
-    clearTimeout(collectorPollTimer);
-    collectorPollTimer = null;
-  }
-  waitingForExternalRun = false;
-}
-
-function scheduleCollectorPoll() {
-  if (collectorPollTimer !== null) {
-    clearTimeout(collectorPollTimer);
-  }
-  collectorPollTimer = setTimeout(() => {
-    collectorPollTimer = null;
-    void pollCollectorStatus();
-  }, 800);
-}
-
-async function pollCollectorStatus() {
-  try {
-    const status = await api('/api/admin/scrape/status');
-    if (status?.running) {
-      waitingForExternalRun = true;
-      setCollectorRunningUI(true, 'Collector run in progress...');
-      scheduleCollectorPoll();
-      return;
-    }
-    const wasWaiting = waitingForExternalRun;
-    stopCollectorPolling();
-    setCollectorRunningUI(false);
-    if (wasWaiting) {
-      const doneMsg = status?.lastResult?.message || status?.lastError || 'Collector run completed.';
-      statusEl.textContent = doneMsg;
-      renderCollectorSources(status?.lastResult?.sources);
-      if ((status?.lastResult?.accepted ?? 0) > 0 && filter !== 'pending') {
-        filter = 'pending';
-      }
-      if (!controls.hidden && !dialog.open) {
-        await load();
-      } else if (!controls.hidden) {
-        await Promise.all([loadCounts(), loadImports()]);
-      }
-    }
-  } catch {
-    if (waitingForExternalRun && !controls.hidden) {
-      scheduleCollectorPoll();
-    }
-  }
-}
-
-async function syncCollectorStatus() {
-  try {
-    const status = await api('/api/admin/scrape/status');
-    if (status?.running) {
-      waitingForExternalRun = true;
-      setCollectorRunningUI(true, 'Collector run in progress...');
-      scheduleCollectorPoll();
-    } else {
-      stopCollectorPolling();
-      setCollectorRunningUI(false);
-    }
-  } catch {
-    // Ignore transient status probe failures during session refresh.
-  }
-}
-
-async function refreshSession() {
-  const { authenticated } = await api('/api/session');
-  loginForm.hidden = authenticated;
-  controls.hidden = !authenticated;
-  queue.replaceChildren();
-  if (authenticated) {
-    await Promise.all([load(), syncCollectorStatus()]);
-  } else {
-    selectedIds.clear();
-    hideUndoToast();
-    stopCollectorPolling();
-    setCollectorRunningUI(false);
-    if (collectorSourcesEl) {
-      collectorSourcesEl.hidden = true;
-      collectorSourcesEl.replaceChildren();
-    }
-  }
-}
-
-function renderCollectorSources(sources) {
-  if (!collectorSourcesEl) return;
-  if (!Array.isArray(sources) || sources.length === 0) {
-    collectorSourcesEl.hidden = true;
-    collectorSourcesEl.replaceChildren();
-    return;
-  }
-  const listItems = sources.map(src => {
-    const label = src.municipality ? `${src.name} (${src.municipality})` : src.name;
-    let summary;
-    if (src.status === 'error' || src.status === 'blocked') {
-      summary = `Notice: ${src.notice || src.status}`;
-    } else if (src.status === 'unchanged') {
-      summary = src.notice || 'No changes detected since last fetch (HTTP 304)';
-    } else if (src.status === 'paused') {
-      summary = src.notice || 'Paused after repeated fetch failures';
-    } else {
-      summary = `${src.fetched} fetched, ${src.kept} queued, ${src.filtered} filtered`;
-    }
-    return `<li><strong>${esc(label)}:</strong> ${esc(summary)}</li>`;
-  }).join('');
-  collectorSourcesEl.innerHTML = `<h3>Source Breakdown</h3><ul>${listItems}</ul>`;
-  collectorSourcesEl.hidden = false;
-}
-
-async function runCollector() {
-  if (collectorRunning) return;
-  stopCollectorPolling();
-  setCollectorRunningUI(true, 'Running feed collector...');
-  let attachedToActiveRun = false;
-  try {
-    const result = await api('/api/admin/scrape', 'POST', {});
-    stopCollectorPolling();
-    setCollectorRunningUI(false, result.message || 'Collector run completed.');
-    renderCollectorSources(result.sources);
+const collectorPanel = window.CollectorPanel.create({
+  api,
+  esc,
+  statusEl,
+  runCollectorBtn,
+  runCollectorLabelEl,
+  sourcesEl: collectorSourcesEl,
+  livePanelEl: collectorLivePanelEl,
+  onRunFinished: async result => {
     if ((result?.accepted ?? 0) > 0 && filter !== 'pending') {
       filter = 'pending';
     }
@@ -505,20 +387,20 @@ async function runCollector() {
     } else if (!controls.hidden) {
       await Promise.all([loadCounts(), loadImports()]);
     }
-  } catch (error) {
-    if (error?.status === 409) {
-      attachedToActiveRun = true;
-      waitingForExternalRun = true;
-      setCollectorRunningUI(true, 'Collector run in progress...');
-      scheduleCollectorPoll();
-      return;
-    }
-    stopCollectorPolling();
-    setCollectorRunningUI(false, error.message);
-  } finally {
-    if (!attachedToActiveRun && !waitingForExternalRun) {
-      setCollectorRunningUI(false);
-    }
+  },
+});
+
+async function refreshSession() {
+  const { authenticated } = await api('/api/session');
+  loginForm.hidden = authenticated;
+  controls.hidden = !authenticated;
+  queue.replaceChildren();
+  if (authenticated) {
+    await Promise.all([load(), collectorPanel.syncStatus()]);
+  } else {
+    selectedIds.clear();
+    hideUndoToast();
+    collectorPanel.reset();
   }
 }
 
@@ -529,8 +411,8 @@ loginForm.addEventListener('submit', event => {
     loginForm.reset();
     statusEl.textContent = 'Signed in. Starting feed sync...';
     await refreshSession();
-    if (!collectorRunning) {
-      void runCollector();
+    if (!collectorPanel.isRunning()) {
+      void collectorPanel.startRun();
     }
   });
 });
@@ -656,7 +538,7 @@ editForm.addEventListener('submit', event => {
 
 document.getElementById('cancel-edit').addEventListener('click', () => dialog.close());
 if (runCollectorBtn) {
-  runCollectorBtn.addEventListener('click', () => runCollector());
+  runCollectorBtn.addEventListener('click', () => collectorPanel.startRun());
 }
 if (reclassifyBtn) {
   reclassifyBtn.addEventListener('click', () => perform(async () => {

@@ -370,6 +370,13 @@ try {
   holdNextCollectorRun();
   await page.locator('#run-collector-btn').click();
   await page.waitForFunction(() => document.getElementById('run-collector-btn')?.classList.contains('is-running'));
+  await page.locator('#collector-live-panel').waitFor({ state: 'visible' });
+  await page.locator('#collector-progress-bar').waitFor({ state: 'visible' });
+  await page.locator('#collector-terminal-log').waitFor({ state: 'visible' });
+  await page.locator('#collector-terminal-toggle').click();
+  await page.locator('#collector-terminal-log').waitFor({ state: 'hidden' });
+  await page.locator('#collector-terminal-toggle').click();
+  await page.locator('#collector-terminal-log').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#run-collector-btn').isDisabled(), true);
   assert.equal(await page.locator('#run-collector-btn').getAttribute('aria-busy'), 'true');
   assert.equal((await page.locator('#run-collector-btn .collector-btn-label').textContent()).trim(), 'Running collector...');
@@ -388,6 +395,8 @@ try {
   await page.goto(base);
   await page.goto(`${base}/review.html`);
   await page.waitForFunction(() => document.getElementById('run-collector-btn')?.classList.contains('is-running'));
+  await page.locator('#collector-live-panel').waitFor({ state: 'visible' });
+  await page.locator('#collector-progress-bar').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#run-collector-btn').isDisabled(), true);
   assert.equal(await page.locator('#run-collector-btn').getAttribute('aria-busy'), 'true');
   assert.equal((await page.locator('#run-collector-btn .collector-btn-label').textContent()).trim(), 'Running collector...');
@@ -403,6 +412,8 @@ try {
     const btn = document.getElementById('run-collector-btn');
     return Boolean(btn && !btn.disabled && !btn.classList.contains('is-running'));
   });
+  await page.locator('#collector-panel-dismiss').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#collector-live-panel [style]').count(), 0);
   assert.equal(await page.locator('#run-collector-btn').getAttribute('aria-busy'), 'false');
   assert.equal((await page.locator('#run-collector-btn .collector-btn-label').textContent()).trim(), 'Run Collector Now');
 
@@ -713,6 +724,10 @@ try {
   assert.equal(await page.locator('.event-detail-badges a.cat-badge').getAttribute('href'), '/?category=Arts');
   assert.equal(await page.locator('.event-detail-badges a.place-pill').getAttribute('href'), '/?q=Estevan%20Arts%20Council%20Art%20Room');
   assert.equal(await page.locator('.event-detail-badges a.status-badge').getAttribute('href'), '/?status=Cancelled');
+  const eventMapHref = await page.locator('#event-map-link').getAttribute('href');
+  assert.ok(eventMapHref && eventMapHref.startsWith('https://www.google.com/maps/search/?api=1&query='));
+  assert.equal(await page.locator('#event-map-link').getAttribute('target'), '_blank');
+  assert.equal(await page.locator('#event-map-link').getAttribute('rel'), 'noopener noreferrer');
   await page.locator('.event-detail-badges a.status-badge').click();
   await page.waitForFunction(() => new URL(window.location.href).pathname === '/' && window.location.search.includes('status=Cancelled'));
   await page.locator('#active-filter-bar').waitFor({ state: 'visible' });

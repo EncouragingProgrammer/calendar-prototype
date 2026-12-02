@@ -128,8 +128,15 @@ def run_collection(
     source_failures = 0
     local_kept = 0
     local_filtered = 0
+    total_sources = len(sources_to_run)
 
-    for source in sources_to_run:
+    print(
+        f"[PROGRESS] 0/{total_sources} Starting collector across {total_sources} active feed(s)...",
+        file=sys.stderr,
+        flush=True,
+    )
+
+    for idx, source in enumerate(sources_to_run, start=1):
         source_id = getattr(source, "SOURCE_ID", "") or source.NAME
         report = {
             "source_id": getattr(source, "SOURCE_ID", ""),
@@ -142,6 +149,11 @@ def run_collection(
             "filtered": 0,
             "notice": None,
         }
+        print(
+            f"[PROGRESS] {idx - 1}/{total_sources} Fetching {source.NAME}...",
+            file=sys.stderr,
+            flush=True,
+        )
         if tracker.is_paused(source_id):
             state = tracker.get_status(source_id)
             report["status"] = "paused"
@@ -152,7 +164,12 @@ def run_collection(
                 f"{state['last_error'] or 'repeated errors'}"
             )
             source_reports.append(report)
-            print(f"[PAUSED] Source '{source.NAME}': {report['notice']}", file=sys.stderr)
+            print(f"[PAUSED] Source '{source.NAME}': {report['notice']}", file=sys.stderr, flush=True)
+            print(
+                f"[PROGRESS] {idx}/{total_sources} Finished {source.NAME} (paused: 0 fetched, 0 queued, 0 filtered)",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
 
         try:
@@ -165,7 +182,12 @@ def run_collection(
             report["paused"] = state["paused"]
             report["notice"] = str(exc)
             source_reports.append(report)
-            print(f"[BLOCKED] Source '{source.NAME}': {exc}", file=sys.stderr)
+            print(f"[BLOCKED] Source '{source.NAME}': {exc}", file=sys.stderr, flush=True)
+            print(
+                f"[PROGRESS] {idx}/{total_sources} Finished {source.NAME} (blocked: 0 fetched, 0 queued, 0 filtered)",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
         except Exception as exc:
             source_failures += 1
@@ -179,7 +201,12 @@ def run_collection(
                 else str(exc)
             )
             source_reports.append(report)
-            print(f"[ERROR] Source '{source.NAME}' failed: {exc}", file=sys.stderr)
+            print(f"[ERROR] Source '{source.NAME}' failed: {exc}", file=sys.stderr, flush=True)
+            print(
+                f"[PROGRESS] {idx}/{total_sources} Finished {source.NAME} (error: 0 fetched, 0 queued, 0 filtered)",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
 
         fetch_meta = getattr(source, "last_fetch_meta", None) or {}
@@ -214,10 +241,17 @@ def run_collection(
                 print(
                     f"[FILTER] {normalized.get('title')!r}: {reason}",
                     file=sys.stderr,
+                    flush=True,
                 )
             all_normalized.append(normalized)
 
         source_reports.append(report)
+        print(
+            f"[PROGRESS] {idx}/{total_sources} Finished {source.NAME} "
+            f"({report['status']}: {report['fetched']} fetched, {report['kept']} queued, {report['filtered']} filtered)",
+            file=sys.stderr,
+            flush=True,
+        )
 
     if dry_run:
         output = {
@@ -260,6 +294,11 @@ def run_collection(
             print(message)
         return 1 if source_failures else 0
 
+    print(
+        f"[PROGRESS] {total_sources}/{total_sources} Ingesting {len(all_normalized)} event(s) into moderation queue...",
+        file=sys.stderr,
+        flush=True,
+    )
     target_url = api_url or os.environ.get(
         "INGEST_API_URL", "http://127.0.0.1:3000/api/ingest"
     )

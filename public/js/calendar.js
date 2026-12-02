@@ -816,6 +816,21 @@ function buildInteractiveBadgeRow(event, { includeRecurrence = true } = {}) {
     }
   }
 
+  const mapUrl = window.CalendarMaps?.buildMapUrl ? window.CalendarMaps.buildMapUrl(event) : '';
+  if (mapUrl) {
+    const mapLink = document.createElement('a');
+    mapLink.className = 'event-map-link map-pill-link';
+    mapLink.href = mapUrl;
+    mapLink.target = '_blank';
+    mapLink.rel = 'noopener noreferrer';
+    mapLink.setAttribute('aria-label', `Open ${placeLabel || 'location'} in Google Maps`);
+    mapLink.textContent = 'Map ↗';
+    mapLink.addEventListener('click', (clickEvent) => {
+      clickEvent.stopPropagation();
+    });
+    badgeRow.appendChild(mapLink);
+  }
+
   if (event.event_status && event.event_status !== 'scheduled') {
     const statusLabel = event.event_status.charAt(0).toUpperCase() + event.event_status.slice(1);
     const statusBadge = document.createElement('button');

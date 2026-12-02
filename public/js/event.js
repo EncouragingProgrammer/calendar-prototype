@@ -130,26 +130,10 @@ function formatPhone(raw) {
 }
 
 function formatPlace(event) {
-  const province = event.province_code || 'SK';
-  const loc = (event.location || '').trim();
-  const muni = (event.municipality || '').trim();
-  const addr = (event.address || '').trim();
-
-  if (event.attendance_mode === 'online') {
-    return loc && !/^online\b/i.test(loc) ? `Online — ${loc}` : 'Online (Virtual Event)';
+  if (window.CalendarMaps?.formatPlace) {
+    return window.CalendarMaps.formatPlace(event);
   }
-
-  let primary = loc || (muni ? `${muni}, ${province}` : 'Location TBA');
-  if (loc && muni && !loc.toLowerCase().includes(muni.toLowerCase())) {
-    primary = `${loc} · ${muni}, ${province}`;
-  } else if (loc && !addr && muni && !/,\s*[A-Z]{2}$/.test(loc)) {
-    primary = `${loc}, ${province}`;
-  }
-
-  if (addr) {
-    return `${primary} (${addr})`;
-  }
-  return primary;
+  return (event?.location || event?.municipality || 'Location TBA').trim();
 }
 
 function formatPlacePillLabel(event) {
@@ -399,6 +383,11 @@ async function load() {
   const catSlug = category.toLowerCase();
   const isCancelled = e.event_status === 'cancelled';
   const placePillLabel = formatPlacePillLabel(e);
+  const placeText = formatPlace(e);
+  const mapUrl = window.CalendarMaps?.buildMapUrl ? window.CalendarMaps.buildMapUrl(e) : '';
+  const whereMarkup = mapUrl
+    ? `<a id="event-map-link" class="event-map-link" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(placeText)} in Google Maps">${esc(placeText)} <span class="event-map-hint" aria-hidden="true">↗</span></a>`
+    : esc(placeText);
   const venueQuery = getVenueFilterQuery(e);
   const statusLabel = e.event_status && e.event_status !== 'scheduled'
     ? e.event_status.charAt(0).toUpperCase() + e.event_status.slice(1)
@@ -455,7 +444,7 @@ async function load() {
       </div>
     </div>
 
-    <p class="meta"><strong>Where:</strong> ${esc(formatPlace(e))}</p>
+    <p class="meta"><strong>Where:</strong> ${whereMarkup}</p>
     <p class="meta"><strong>Attendance:</strong> ${esc(formatAttendanceLabel(e.attendance_mode))}</p>
 
     ${isVirtualLink ? `

@@ -1899,3 +1899,124 @@ a.pill-interactive {
     animation: none;
   }
 }
+
+/* ---------- Clickable Location Map Links ---------- */
+.event-map-link {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 600;
+}
+.event-map-link:hover {
+  color: var(--link-hover);
+}
+.event-map-hint {
+  font-size: 0.85em;
+}
+.map-pill-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  line-height: 1.2;
+}
+.map-pill-link:hover {
+  background: var(--today);
+  border-color: var(--border-strong);
+  text-decoration: underline;
+}
+
+/* ---------- Live Collector Progress & Terminal Panel ---------- */
+.collector-live-panel {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.collector-live-panel.is-running {
+  border-color: #38bdf8;
+}
+.collector-live-panel.is-error {
+  border-color: var(--accent);
+}
+.collector-live-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.5rem;
+}
+.collector-live-heading,
+.collector-live-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+.collector-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+.collector-terminal-toggle,
+#collector-panel-dismiss {
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+.collector-progress-bar {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 0.25rem 0 0.5rem;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  accent-color: var(--navy);
+}
+.collector-progress-bar::-webkit-progress-bar {
+  background: var(--surface-subtle);
+  border-radius: 999px;
+}
+.collector-progress-bar::-webkit-progress-value {
+  background: var(--navy);
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+.collector-progress-bar::-moz-progress-bar {
+  background: var(--navy);
+  border-radius: 999px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .collector-progress-bar::-webkit-progress-value {
+    transition: none;
+  }
+}
+.collector-live-detail {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.collector-terminal-log {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 6px;
+  background: #0a1f3d;
+  color: #e2e8f0;
+  border: 1px solid #1e3a5f;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  max-height: 11rem;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

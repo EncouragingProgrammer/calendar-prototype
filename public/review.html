@@ -24,6 +24,22 @@
     <p>Run <strong>Run Collector Now</strong> to fetch configured community feeds, review incoming events before publishing them to the public calendar, or inspect archived cold storage.</p>
 
     <p id="admin-status" role="status" aria-live="polite"></p>
+    <section id="collector-live-panel" class="collector-live-panel" aria-label="Collector run progress" hidden>
+      <div class="collector-live-header">
+        <div class="collector-live-heading">
+          <strong id="collector-live-stage">Starting collector...</strong>
+          <span id="collector-live-counts" class="meta">Preparing feeds</span>
+        </div>
+        <div class="collector-live-meta">
+          <span id="collector-live-elapsed" class="collector-elapsed meta">Elapsed 0s</span>
+          <button type="button" id="collector-terminal-toggle" class="btn-secondary collector-terminal-toggle" aria-expanded="true" aria-controls="collector-terminal-log">Hide log</button>
+          <button type="button" id="collector-panel-dismiss" class="btn-secondary" hidden>Dismiss</button>
+        </div>
+      </div>
+      <progress id="collector-progress-bar" class="collector-progress-bar" max="100"></progress>
+      <p id="collector-live-detail" class="collector-live-detail meta"></p>
+      <pre id="collector-terminal-log" class="collector-terminal-log" role="log" aria-live="off" aria-label="Collector terminal output"></pre>
+    </section>
     <div id="collector-sources" class="collector-sources" aria-live="polite" hidden></div>
     <div id="undo-toast" class="undo-toast" role="status" aria-live="polite" hidden>
       <span id="undo-toast-message"></span>
@@ -199,6 +215,8 @@
     </dialog>
   </main>
   <script src="/js/dates.js"></script>
+  <script src="/js/maps.js"></script>
+  <script src="/js/collectorPanel.js"></script>
   <script src="/js/review.js"></script>
 </body>
 </html>

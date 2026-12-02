@@ -63,7 +63,20 @@ export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLi
   router.get('/admin/scrape/status', requireAdmin, (req, res) => {
     const status = typeof runCollector?.getStatus === 'function'
       ? runCollector.getStatus()
-      : { running: false, startedAt: null, finishedAt: null, lastResult: null, lastError: null };
+      : {
+          running: false,
+          startedAt: null,
+          finishedAt: null,
+          elapsedMs: 0,
+          stage: 'idle',
+          currentSource: null,
+          completedSources: 0,
+          totalSources: 0,
+          percent: null,
+          logs: [],
+          lastResult: null,
+          lastError: null,
+        };
     res.json(status);
   });
   router.post('/admin/scrape', requireAdmin, async (req, res) => {

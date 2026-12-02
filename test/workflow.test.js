@@ -2308,6 +2308,9 @@ test('collector runner tracks running state, blocks concurrent 409, and exposes 
     const activeStatus = await activeStatusRes.json();
     assert.equal(activeStatus.running, true);
     assert.ok(activeStatus.startedAt);
+    assert.equal(typeof activeStatus.elapsedMs, 'number');
+    assert.ok(activeStatus.stage);
+    assert.ok(Array.isArray(activeStatus.logs));
 
     // Concurrent POST /api/admin/scrape rejects with 409 while active
     const conflictRes = await fetch(`${isoBase}/api/admin/scrape`, {
@@ -2330,6 +2333,8 @@ test('collector runner tracks running state, blocks concurrent 409, and exposes 
     const doneStatus = await doneStatusRes.json();
     assert.equal(doneStatus.running, false);
     assert.ok(doneStatus.finishedAt);
+    assert.equal(doneStatus.stage, 'completed');
+    assert.equal(doneStatus.percent, 100);
     assert.equal(doneStatus.lastResult.message, 'Collector ran: controlled test run complete.');
   } finally {
     gateResolve?.();
