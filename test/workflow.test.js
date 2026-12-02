@@ -185,10 +185,10 @@ test('recurrence helper validates and expands RRULE series in America/Regina', a
 
 test('synthetic Southeast Saskatchewan seed is idempotent and filterable by town', async () => {
   const { seedSyntheticEvents, SYNTHETIC_SEED_EVENTS } = await import('../scripts/seed.js');
-  const first = seedSyntheticEvents();
+  const first = seedSyntheticEvents({ force: true });
   assert.equal(first.inserted, SYNTHETIC_SEED_EVENTS.length);
   assert.equal(first.skipped, 0);
-  const second = seedSyntheticEvents();
+  const second = seedSyntheticEvents({ force: true });
   assert.equal(second.inserted, 0);
   assert.equal(second.skipped, SYNTHETIC_SEED_EVENTS.length);
 
@@ -3521,27 +3521,53 @@ test('public deployment hardening: production secret guards, reverse-proxy trust
 });
 
 test('cross-platform ensure-env script and devcontainer config work cleanly', async () => {
-  const { ensureEnvFile } = await import('../scripts/ensure-env.js');
+  const { ensureEnvFile, DEFAULT_LOCAL_ADMIN_PASSWORD } = await import('../scripts/ensure-env.js');
   const { existsSync, mkdirSync, readFileSync } = await import('node:fs');
 
   const tmpLocalDir = join(directory, 'ensure-env-local');
   mkdirSync(tmpLocalDir, { recursive: true });
-  writeFileSync(join(tmpLocalDir, '.env.example'), 'PORT=3000\nHOST=127.0.0.1\n');
+  writeFileSync(
+    join(tmpLocalDir, '.env.example'),
+    'PORT=3000\nHOST=127.0.0.1\n# Reviewer password comment\n# ADMIN_PASSWORD=replace-with-strong-16plus-char-passphrase\n',
+  );
 
-  // Copies .env.example -> .env on first local run
+  // Uncomments ADMIN_PASSWORD with local reviewer default on first local run and logs review URL + password
   const logs = [];
   const firstRun = ensureEnvFile({ rootDir: tmpLocalDir, env: {}, log: msg => logs.push(msg) });
   assert.equal(firstRun.created, true);
+  assert.equal(firstRun.adminPassword, DEFAULT_LOCAL_ADMIN_PASSWORD);
   assert.equal(existsSync(join(tmpLocalDir, '.env')), true);
-  assert.equal(readFileSync(join(tmpLocalDir, '.env'), 'utf8'), 'PORT=3000\nHOST=127.0.0.1\n');
+  const generatedEnv = readFileSync(join(tmpLocalDir, '.env'), 'utf8');
+  assert.match(generatedEnv, /^ADMIN_PASSWORD=local-review-pass$/m);
+  assert.doesNotMatch(generatedEnv, /^#\s*ADMIN_PASSWORD=/m);
+  assert.match(generatedEnv, /^SEED_SAMPLE_DATA=false$/m);
+  assert.equal(firstRun.seedSampleData, 'false');
   assert.equal(logs.length, 1);
+  assert.match(logs[0], /http:\/\/127\.0\.0\.1:3000\/review\.html/);
+  assert.match(logs[0], /local-review-pass/);
 
   // Preserves existing .env on subsequent runs
-  writeFileSync(join(tmpLocalDir, '.env'), 'PORT=4100\n');
+  writeFileSync(join(tmpLocalDir, '.env'), 'PORT=4100\nADMIN_PASSWORD=keep-user-pass\n');
   const secondRun = ensureEnvFile({ rootDir: tmpLocalDir, env: {} });
   assert.equal(secondRun.created, false);
   assert.equal(secondRun.skipped, 'already_exists');
-  assert.equal(readFileSync(join(tmpLocalDir, '.env'), 'utf8'), 'PORT=4100\n');
+  assert.equal(readFileSync(join(tmpLocalDir, '.env'), 'utf8'), 'PORT=4100\nADMIN_PASSWORD=keep-user-pass\n');
+
+  // Honors explicit ADMIN_PASSWORD from environment or appends when missing from template
+  const tmpCustomDir = join(directory, 'ensure-env-custom');
+  mkdirSync(tmpCustomDir, { recursive: true });
+  writeFileSync(join(tmpCustomDir, '.env.example'), 'PORT=4500\nHOST=127.0.0.1\n');
+  const customLogs = [];
+  const customRun = ensureEnvFile({
+    rootDir: tmpCustomDir,
+    env: { ADMIN_PASSWORD: 'custom-shell-pass' },
+    log: msg => customLogs.push(msg),
+  });
+  assert.equal(customRun.created, true);
+  assert.equal(customRun.adminPassword, 'custom-shell-pass');
+  assert.match(readFileSync(join(tmpCustomDir, '.env'), 'utf8'), /^ADMIN_PASSWORD=custom-shell-pass$/m);
+  assert.match(customLogs[0], /http:\/\/127\.0\.0\.1:4500\/review\.html/);
+  assert.match(customLogs[0], /custom-shell-pass/);
 
   // Skips writing .env in CI or production environments
   const tmpCiDir = join(directory, 'ensure-env-ci');
@@ -3558,6 +3584,72 @@ test('cross-platform ensure-env script and devcontainer config work cleanly', as
   assert.equal(devcontainer.postCreateCommand, 'npm install');
   assert.deepEqual(devcontainer.forwardPorts, [3000]);
   assert.equal(devcontainer.portsAttributes['3000'].onAutoForward, 'openPreview');
+});
+
+test('fresh DB starts empty and sample seeding respects SEED_SAMPLE_DATA and production guard', async () => {
+  const { isSampleSeedingEnabled, seedSyntheticEvents, SYNTHETIC_SEED_EVENTS } = await import('../scripts/seed.js');
+  const { readFileSync } = await import('node:fs');
+
+  // .env.example disables sample seeding by default
+  assert.match(readFileSync(join(repoRoot, '.env.example'), 'utf8'), /^SEED_SAMPLE_DATA=false$/m);
+
+  // Flag helper checks SEED_SAMPLE_DATA / AUTO_SEED and blocks NODE_ENV=production
+  assert.equal(isSampleSeedingEnabled({}), false);
+  assert.equal(isSampleSeedingEnabled({ SEED_SAMPLE_DATA: 'false' }), false);
+  assert.equal(isSampleSeedingEnabled({ SEED_SAMPLE_DATA: 'true' }), true);
+  assert.equal(isSampleSeedingEnabled({ AUTO_SEED: '1' }), true);
+  assert.equal(isSampleSeedingEnabled({ SEED_SAMPLE_DATA: 'true', NODE_ENV: 'production' }), false);
+
+  // In-process guard skips inserting when disabled or in production
+  const skippedDefault = seedSyntheticEvents({ env: { SEED_SAMPLE_DATA: 'false' } });
+  assert.equal(skippedDefault.disabled, true);
+  assert.equal(skippedDefault.inserted, 0);
+  const skippedProd = seedSyntheticEvents({ force: true, env: { SEED_SAMPLE_DATA: 'true', NODE_ENV: 'production' } });
+  assert.equal(skippedProd.disabled, true);
+  assert.equal(skippedProd.reason, 'disabled_in_production');
+  assert.equal(skippedProd.inserted, 0);
+
+  // Fresh SQLite DB initialized cleanly with initDb() starts with zero events
+  const freshDbPath = join(directory, 'fresh-empty.db');
+  await execFileAsync(
+    process.execPath,
+    ['--input-type=module', '-e', "import { initDb, db } from './db.js'; initDb(); const row = db.prepare('SELECT COUNT(*) AS cnt FROM events').get(); console.log(JSON.stringify(row)); db.close();"],
+    { cwd: repoRoot, env: { ...process.env, DATABASE_PATH: freshDbPath } },
+  );
+  const freshCheck = new DatabaseSync(freshDbPath);
+  assert.equal(freshCheck.prepare('SELECT COUNT(*) AS cnt FROM events').get().cnt, 0);
+  freshCheck.close();
+
+  // CLI seed script skips when SEED_SAMPLE_DATA=false, inserts only when SEED_SAMPLE_DATA=true outside production
+  const disabledSeedRun = await execFileAsync(
+    process.execPath,
+    ['scripts/seed.js'],
+    { cwd: repoRoot, env: { ...process.env, DATABASE_PATH: freshDbPath, SEED_SAMPLE_DATA: 'false', NODE_ENV: 'development' } },
+  );
+  assert.match(disabledSeedRun.stdout, /Sample seeding skipped/);
+  const stillEmpty = new DatabaseSync(freshDbPath);
+  assert.equal(stillEmpty.prepare('SELECT COUNT(*) AS cnt FROM events').get().cnt, 0);
+  stillEmpty.close();
+
+  const prodSeedRun = await execFileAsync(
+    process.execPath,
+    ['scripts/seed.js', '--force'],
+    { cwd: repoRoot, env: { ...process.env, DATABASE_PATH: freshDbPath, SEED_SAMPLE_DATA: 'true', NODE_ENV: 'production' } },
+  );
+  assert.match(prodSeedRun.stdout, /NODE_ENV=production/);
+  const stillEmptyProd = new DatabaseSync(freshDbPath);
+  assert.equal(stillEmptyProd.prepare('SELECT COUNT(*) AS cnt FROM events').get().cnt, 0);
+  stillEmptyProd.close();
+
+  const enabledSeedRun = await execFileAsync(
+    process.execPath,
+    ['scripts/seed.js'],
+    { cwd: repoRoot, env: { ...process.env, DATABASE_PATH: freshDbPath, SEED_SAMPLE_DATA: 'true', NODE_ENV: 'development' } },
+  );
+  assert.match(enabledSeedRun.stdout, new RegExp(`${SYNTHETIC_SEED_EVENTS.length} inserted`));
+  const seededCheck = new DatabaseSync(freshDbPath);
+  assert.equal(seededCheck.prepare('SELECT COUNT(*) AS cnt FROM events').get().cnt, SYNTHETIC_SEED_EVENTS.length);
+  seededCheck.close();
 });
 
 test('rate limit failures return the same JSON error shape', async () => {

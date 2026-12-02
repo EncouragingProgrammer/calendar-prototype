@@ -158,7 +158,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   }
   const adminPassword = production
     ? process.env.ADMIN_PASSWORD.trim()
-    : (process.env.ADMIN_PASSWORD || randomBytes(18).toString('base64url'));
+    : ((process.env.ADMIN_PASSWORD || '').trim() || randomBytes(18).toString('base64url'));
   const sessionSecret = production
     ? process.env.SESSION_SECRET.trim()
     : (process.env.SESSION_SECRET || randomBytes(32).toString('hex'));
@@ -174,7 +174,10 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     if (production && !ingestApiKey) {
       console.log('Ingest API key not configured; POST /api/ingest returns 503 until INGEST_API_KEY is set.');
     }
-    if (!production && !process.env.ADMIN_PASSWORD) console.log(`Local reviewer password: ${adminPassword}`);
+    if (!production) {
+      console.log(`Admin queue: http://${displayHost}:${port}/review.html`);
+      console.log(`Local reviewer password: ${adminPassword}`);
+    }
     if (!production && !process.env.INGEST_API_KEY) console.log(`Local ingest API key: ${ingestApiKey}`);
   });
   function shutdown() {

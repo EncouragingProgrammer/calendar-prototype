@@ -45,7 +45,13 @@ npm install
 npm start
 ```
 
-On first run (outside CI/production), starting the server automatically creates `.env` from `.env.example` via [scripts/ensure-env.js](scripts/ensure-env.js), serves the calendar at [http://localhost:3000](http://localhost:3000), and prints a temporary local reviewer password and ingest key in the terminal when not already set in `.env`.
+On first run (outside CI/production), starting the server automatically creates `.env` from `.env.example` via [scripts/ensure-env.js](scripts/ensure-env.js) with `ADMIN_PASSWORD=local-review-pass` and `SEED_SAMPLE_DATA=false`, and serves the calendar at [http://localhost:3000](http://localhost:3000). Fresh clones start with an empty SQLite database (`0` pre-populated events) so you can populate listings directly by configuring sources and clicking Run Collector Now in the Admin Dashboard at [http://127.0.0.1:3000/review.html](http://127.0.0.1:3000/review.html) (sign in with `local-review-pass`, also printed in the terminal) or via the Python CLI collector.
+
+To optionally populate synthetic Southeast Saskatchewan sample events into a local dev database (never enabled in `NODE_ENV=production`), set `SEED_SAMPLE_DATA=true` in `.env` or run:
+
+```bash
+npm run seed -- --force
+```
 
 Optional PDF extractor enhancements (core collectors run on Python 3 stdlib without extra installs):
 

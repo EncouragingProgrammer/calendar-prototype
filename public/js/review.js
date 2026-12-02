@@ -183,6 +183,10 @@ function renderProvenance(event) {
 
 function renderQueue() {
   visibleEvents = events.filter(matchesQueueFilter);
+  const hasActiveFilter = Boolean((adminSearchInput?.value || '').trim() || (adminTownSelect?.value || '').trim());
+  const emptyStateMarkup = filter === 'pending' && events.length === 0 && !hasActiveFilter
+    ? '<div class="card"><p><strong>No pending events yet.</strong> Click <strong>Run Collector Now</strong> above to fetch configured community feeds, or submit an event via <a href="/submit.html">Submit Event</a>.</p></div>'
+    : '<p>No events in this view.</p>';
   queue.innerHTML = visibleEvents.length ? visibleEvents.map(event => {
     const formattedDateTime = window.CalendarDates.formatDateTimeRange(event.start_time, event.end_time);
     const metaParts = [];
@@ -219,7 +223,7 @@ function renderQueue() {
         ${filter === 'approved' ? `<a class="btn-secondary" href="/event.html?id=${event.id}" target="_blank" rel="noopener noreferrer">View Live Page</a>` : ''}
       </div>
     </article>`;
-  }).join('') : '<p>No events in this view.</p>';
+  }).join('') : emptyStateMarkup;
 
   document.querySelectorAll('[data-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
   syncBulkControls();
@@ -407,6 +411,9 @@ async function pollCollectorStatus() {
       const doneMsg = status?.lastResult?.message || status?.lastError || 'Collector run completed.';
       statusEl.textContent = doneMsg;
       renderCollectorSources(status?.lastResult?.sources);
+      if ((status?.lastResult?.accepted ?? 0) > 0 && filter !== 'pending') {
+        filter = 'pending';
+      }
       if (!controls.hidden && !dialog.open) {
         await load();
       } else if (!controls.hidden) {
@@ -464,9 +471,16 @@ function renderCollectorSources(sources) {
   }
   const listItems = sources.map(src => {
     const label = src.municipality ? `${src.name} (${src.municipality})` : src.name;
-    const summary = src.status === 'error' || src.status === 'blocked'
-      ? `Notice: ${src.notice || src.status}`
-      : `${src.fetched} fetched, ${src.kept} queued, ${src.filtered} filtered`;
+    let summary;
+    if (src.status === 'error' || src.status === 'blocked') {
+      summary = `Notice: ${src.notice || src.status}`;
+    } else if (src.status === 'unchanged') {
+      summary = src.notice || 'No changes detected since last fetch (HTTP 304)';
+    } else if (src.status === 'paused') {
+      summary = src.notice || 'Paused after repeated fetch failures';
+    } else {
+      summary = `${src.fetched} fetched, ${src.kept} queued, ${src.filtered} filtered`;
+    }
     return `<li><strong>${esc(label)}:</strong> ${esc(summary)}</li>`;
   }).join('');
   collectorSourcesEl.innerHTML = `<h3>Source Breakdown</h3><ul>${listItems}</ul>`;
@@ -483,6 +497,9 @@ async function runCollector() {
     stopCollectorPolling();
     setCollectorRunningUI(false, result.message || 'Collector run completed.');
     renderCollectorSources(result.sources);
+    if ((result?.accepted ?? 0) > 0 && filter !== 'pending') {
+      filter = 'pending';
+    }
     if (!controls.hidden && !dialog.open) {
       await load();
     } else if (!controls.hidden) {

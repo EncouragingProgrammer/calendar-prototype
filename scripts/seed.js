@@ -136,8 +136,22 @@ export const SYNTHETIC_SEED_EVENTS = [
   },
 ];
 
-export function seedSyntheticEvents() {
+export function isSampleSeedingEnabled(env = process.env) {
+  if (String(env?.NODE_ENV || '').trim().toLowerCase() === 'production') {
+    return false;
+  }
+  const flag = String(env?.SEED_SAMPLE_DATA ?? env?.AUTO_SEED ?? '').trim().toLowerCase();
+  return flag === 'true' || flag === '1' || flag === 'yes';
+}
+
+export function seedSyntheticEvents({ force = false, env = process.env } = {}) {
   initDb();
+  const isProd = String(env?.NODE_ENV || '').trim().toLowerCase() === 'production';
+  if (isProd || (!force && !isSampleSeedingEnabled(env))) {
+    const reason = isProd ? 'disabled_in_production' : 'seed_sample_data_disabled';
+    return { inserted: 0, skipped: 0, total: SYNTHETIC_SEED_EVENTS.length, disabled: true, reason };
+  }
+
   let inserted = 0;
   let skipped = 0;
   const now = new Date().toISOString();
@@ -161,11 +175,20 @@ export function seedSyntheticEvents() {
     }
   });
 
-  return { inserted, skipped, total: SYNTHETIC_SEED_EVENTS.length };
+  return { inserted, skipped, total: SYNTHETIC_SEED_EVENTS.length, disabled: false };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const result = seedSyntheticEvents();
-  console.log(`Seeded Southeast Saskatchewan synthetic events: ${result.inserted} inserted, ${result.skipped} skipped (total ${result.total}).`);
+  const force = process.argv.includes('--force');
+  const result = seedSyntheticEvents({ force });
+  if (result.disabled) {
+    console.log(
+      result.reason === 'disabled_in_production'
+        ? 'Sample seeding skipped: disabled when NODE_ENV=production.'
+        : 'Sample seeding skipped: SEED_SAMPLE_DATA is disabled (set SEED_SAMPLE_DATA=true or pass --force to insert sample events).',
+    );
+  } else {
+    console.log(`Seeded Southeast Saskatchewan synthetic events: ${result.inserted} inserted, ${result.skipped} skipped (total ${result.total}).`);
+  }
   db.close();
 }
