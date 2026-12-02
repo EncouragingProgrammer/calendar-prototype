@@ -305,6 +305,37 @@ try {
   db.prepare('UPDATE source_events SET proposed = NULL WHERE source_name = ? AND source_id = ?')
     .run(wingsSourceRow.source_name, wingsSourceRow.source_id);
 
+  // URL diff cells in "Source changes" render real clickable links opening in new tab, and Resolve clears cleanly
+  const urlDiffProposed = JSON.stringify({
+    ...JSON.parse(wingsSourceRow.snapshot),
+    photo_url: 'https://weyburntourism.com/images/red-wings-poster.jpg',
+    virtual_url: 'https://tickets.weyburntourism.com/game/101',
+    description: 'Updated details at https://weyburntourism.com/game-day-info.',
+  });
+  db.prepare('UPDATE source_events SET proposed = ? WHERE source_name = ? AND source_id = ?')
+    .run(urlDiffProposed, wingsSourceRow.source_name, wingsSourceRow.source_id);
+
+  await page.reload();
+  const sourceUpdateCard = page.locator('#imports article.card').first();
+  await sourceUpdateCard.waitFor({ state: 'visible' });
+  const photoDiffLink = sourceUpdateCard.locator('td a.diff-cell-link', { hasText: 'https://weyburntourism.com/images/red-wings-poster.jpg' });
+  await photoDiffLink.waitFor({ state: 'visible' });
+  assert.equal(await photoDiffLink.getAttribute('href'), 'https://weyburntourism.com/images/red-wings-poster.jpg');
+  assert.equal(await photoDiffLink.getAttribute('target'), '_blank');
+  assert.equal(await photoDiffLink.getAttribute('rel'), 'noopener noreferrer');
+
+  const virtualDiffLink = sourceUpdateCard.locator('td a.diff-cell-link', { hasText: 'https://tickets.weyburntourism.com/game/101' });
+  assert.equal(await virtualDiffLink.getAttribute('href'), 'https://tickets.weyburntourism.com/game/101');
+  assert.equal(await virtualDiffLink.getAttribute('target'), '_blank');
+  assert.equal(await virtualDiffLink.getAttribute('rel'), 'noopener noreferrer');
+
+  const inlineDescLink = sourceUpdateCard.locator('td a.diff-cell-link', { hasText: 'https://weyburntourism.com/game-day-info' });
+  assert.equal(await inlineDescLink.getAttribute('href'), 'https://weyburntourism.com/game-day-info');
+  assert.equal(await page.locator('#imports [style]').count(), 0, 'Expected zero inline styles inside Source changes table');
+
+  await sourceUpdateCard.getByRole('button', { name: 'Keep current details' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('#imports article.card').length === 0);
+
   // Verify improved review card typography, 65ch measure, and long-description expand/collapse toggle
   const longDescriptionText = 'Join certified aquatic instructors for an extended winter safety and lifeguarding preparation session at the Access Communications Aquatic Centre. Bring swimwear, towel, water bottle, and sneakers for deck drills. Youth aged 12 to 17 welcome with parental consent form completed at the front desk; registration closes 48 hours prior.';
   const longIngestRes = await fetch(`${base}/api/ingest`, {
@@ -372,11 +403,17 @@ try {
   await page.waitForFunction(() => document.getElementById('run-collector-btn')?.classList.contains('is-running'));
   await page.locator('#collector-live-panel').waitFor({ state: 'visible' });
   await page.locator('#collector-progress-bar').waitFor({ state: 'visible' });
+  await page.locator('#collector-terminal-log').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#collector-terminal-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal((await page.locator('#collector-terminal-toggle').textContent()).trim(), 'Show log');
+  await page.locator('#collector-terminal-toggle').click();
   await page.locator('#collector-terminal-log').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#collector-terminal-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal((await page.locator('#collector-terminal-toggle').textContent()).trim(), 'Hide log');
   await page.locator('#collector-terminal-toggle').click();
   await page.locator('#collector-terminal-log').waitFor({ state: 'hidden' });
-  await page.locator('#collector-terminal-toggle').click();
-  await page.locator('#collector-terminal-log').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#collector-terminal-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal((await page.locator('#collector-terminal-toggle').textContent()).trim(), 'Show log');
   assert.equal(await page.locator('#run-collector-btn').isDisabled(), true);
   assert.equal(await page.locator('#run-collector-btn').getAttribute('aria-busy'), 'true');
   assert.equal((await page.locator('#run-collector-btn .collector-btn-label').textContent()).trim(), 'Running collector...');
@@ -397,6 +434,9 @@ try {
   await page.waitForFunction(() => document.getElementById('run-collector-btn')?.classList.contains('is-running'));
   await page.locator('#collector-live-panel').waitFor({ state: 'visible' });
   await page.locator('#collector-progress-bar').waitFor({ state: 'visible' });
+  await page.locator('#collector-terminal-log').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#collector-terminal-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal((await page.locator('#collector-terminal-toggle').textContent()).trim(), 'Show log');
   assert.equal(await page.locator('#run-collector-btn').isDisabled(), true);
   assert.equal(await page.locator('#run-collector-btn').getAttribute('aria-busy'), 'true');
   assert.equal((await page.locator('#run-collector-btn .collector-btn-label').textContent()).trim(), 'Running collector...');
@@ -407,6 +447,22 @@ try {
   assert.match(await page.locator('#admin-status').textContent(), /Collector run in progress/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
+  releaseCollectorRun();
+  await page.waitForFunction(() => {
+    const btn = document.getElementById('run-collector-btn');
+    return Boolean(btn && !btn.disabled && !btn.classList.contains('is-running'));
+  });
+  await page.locator('#collector-panel-dismiss').waitFor({ state: 'visible' });
+
+  // Expanding log before starting a new collector run resets the log back to hidden
+  await page.locator('#collector-terminal-toggle').click();
+  await page.locator('#collector-terminal-log').waitFor({ state: 'visible' });
+  holdNextCollectorRun();
+  await page.locator('#run-collector-btn').click();
+  await page.waitForFunction(() => document.getElementById('run-collector-btn')?.classList.contains('is-running'));
+  await page.locator('#collector-terminal-log').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#collector-terminal-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal((await page.locator('#collector-terminal-toggle').textContent()).trim(), 'Show log');
   releaseCollectorRun();
   await page.waitForFunction(() => {
     const btn = document.getElementById('run-collector-btn');
@@ -459,6 +515,21 @@ try {
   });
   assert.equal(desktopCardMetrics.objectFit, 'cover');
   assert.ok(desktopCardMetrics.asideLeft >= desktopCardMetrics.mainRight - 4, `Expected aside on right side on desktop (${desktopCardMetrics.asideLeft} vs ${desktopCardMetrics.mainRight})`);
+
+  // Clickable description opens /event.html cleanly while keeping a.map-pill-link independent
+  const wingsSummaryLink = wingsCard.locator('.event-summary a.event-summary-link');
+  await wingsSummaryLink.waitFor({ state: 'visible' });
+  assert.match(await wingsSummaryLink.getAttribute('href') || '', /^\/event\.html\?id=\d+/);
+  assert.equal(await wingsSummaryLink.evaluate(el => getComputedStyle(el).cursor), 'pointer');
+  assert.equal(await wingsCard.locator('.event-summary a.map-pill-link').count(), 0);
+  const wingsMapPill = wingsCard.locator('a.map-pill-link');
+  assert.equal(await wingsMapPill.getAttribute('target'), '_blank');
+  assert.equal(await wingsMapPill.getAttribute('rel'), 'noopener noreferrer');
+  await wingsSummaryLink.click();
+  await page.getByRole('heading', { name: 'Weyburn Red Wings VS. Humboldt Broncos' }).waitFor();
+  assert.equal(new URL(page.url()).pathname, '/event.html');
+  await page.locator('#back-to-calendar-link').click();
+  await page.locator('#agenda-view a').filter({ hasText: 'Weyburn Red Wings VS. Humboldt Broncos' }).first().waitFor({ state: 'visible' });
 
   // Verify live town counts, highest-count-first sorting, All Towns pinned at top, and new First Nations options
   const townOptions = await page.locator('#town option').allTextContents();
@@ -742,6 +813,9 @@ try {
   await page.locator('#view-month').click();
   await page.locator('#calendar .fc-daygrid-day:has(.fc-daygrid-event) .fc-daygrid-day-top').first().click();
   await page.locator('#calendar-day-detail').waitFor({ state: 'visible' });
+  const dayDetailSummaryLink = page.locator('#calendar-day-detail .event-summary a.event-summary-link').first();
+  await dayDetailSummaryLink.waitFor({ state: 'visible' });
+  assert.match(await dayDetailSummaryLink.getAttribute('href') || '', /^\/event\.html\?id=\d+/);
   await page.locator('#calendar-day-detail button.cat-badge[data-filter-category="Arts"]').first().click();
   await page.waitForFunction(() => window.location.search.includes('category=Arts'));
   assert.equal(new URL(page.url()).pathname, '/');

@@ -789,6 +789,25 @@ a.pill-interactive {
   color: var(--muted);
   overflow-wrap: break-word;
 }
+.event-summary-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 140ms ease;
+}
+.event-summary-link:hover,
+.event-summary-link:focus-visible {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .event-summary-link {
+    transition: none;
+  }
+}
 .empty-state {
   text-align: center;
   padding: 28px 18px;
@@ -1247,6 +1266,10 @@ a.pill-interactive {
 .calendar-day-detail-title:hover {
   text-decoration: underline;
 }
+.calendar-day-detail-item .event-summary {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
 
 .fc-daygrid-event.cat-arts, .fc-timegrid-event.cat-arts { background: var(--cat-arts); border-color: var(--cat-arts); }
 .fc-daygrid-event.cat-community, .fc-timegrid-event.cat-community { background: var(--cat-community); border-color: var(--cat-community); }
@@ -1692,6 +1715,12 @@ a.pill-interactive {
 #imports { overflow-wrap: anywhere; overflow-x: auto; }
 #imports table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
 #imports th, #imports td { text-align: left; vertical-align: top; padding: .5rem; border-bottom: 1px solid var(--muted); }
+.diff-cell-link {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 #scrape-runs {
   margin-top: 0.75rem;
 }

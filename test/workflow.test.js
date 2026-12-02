@@ -3939,6 +3939,19 @@ finally:
   assert.ok(stored.source_url.endsWith('/files/Estevan-July-2028-Program-Calendar.pdf'));
 });
 
+test('agenda and day-detail event descriptions render clickable links without nesting interactive badges', async () => {
+  const { readFileSync } = await import('node:fs');
+  const calendarJs = readFileSync(join(repoRoot, 'public', 'js', 'calendar.js'), 'utf8');
+  const styleCss = readFileSync(join(repoRoot, 'public', 'style.css'), 'utf8');
+
+  assert.match(calendarJs, /function createEventSummaryElement\s*\(\s*excerpt\s*,\s*detailHref\s*\)/);
+  assert.match(calendarJs, /summaryLink\.className = 'event-summary-link'/);
+  assert.match(calendarJs, /aside\.appendChild\(createEventSummaryElement\(excerpt,\s*detailHref\)\)/);
+  assert.match(calendarJs, /li\.appendChild\(createEventSummaryElement\(excerpt,\s*detailHref\)\)/);
+  assert.match(styleCss, /\.event-summary-link\s*\{[^}]*cursor:\s*pointer/);
+  assert.match(styleCss, /\.event-summary-link:hover[^{]*\{[^}]*text-decoration:\s*underline/s);
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

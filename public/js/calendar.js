@@ -264,6 +264,17 @@ function formatCardExcerpt(description, maxLen = 175) {
   return `${cleaned.slice(0, cutoff).trimEnd()}…`;
 }
 
+function createEventSummaryElement(excerpt, detailHref) {
+  const summary = document.createElement('p');
+  summary.className = 'event-summary';
+  const summaryLink = document.createElement('a');
+  summaryLink.className = 'event-summary-link';
+  summaryLink.href = detailHref;
+  summaryLink.textContent = excerpt;
+  summary.appendChild(summaryLink);
+  return summary;
+}
+
 function scrollToFilteredResults() {
   const target = controlsBarEl || activeFilterBarEl || categoryChipsEl || agendaEl;
   if (target && typeof target.scrollIntoView === 'function') {
@@ -1025,10 +1036,7 @@ function renderAgenda(events) {
         aside.className = 'event-card-aside';
 
         if (excerpt) {
-          const summary = document.createElement('p');
-          summary.className = 'event-summary';
-          summary.textContent = excerpt;
-          aside.appendChild(summary);
+          aside.appendChild(createEventSummaryElement(excerpt, detailHref));
         }
 
         if (imageUrl) {
@@ -1111,9 +1119,10 @@ function renderDayDetail(dateKey) {
     const li = document.createElement('li');
     li.className = 'calendar-day-detail-item';
 
+    const detailHref = buildEventDetailHref(ev.id);
     const link = document.createElement('a');
     link.className = 'calendar-day-detail-title';
-    link.href = buildEventDetailHref(ev.id);
+    link.href = detailHref;
     link.textContent = ev.event_status === 'cancelled' ? `[Cancelled] ${ev.title}` : ev.title;
     li.appendChild(link);
 
@@ -1123,6 +1132,11 @@ function renderDayDetail(dateKey) {
     timeEl.className = 'meta';
     timeEl.textContent = window.CalendarDates.formatTimeRange(occStart, occEnd);
     li.appendChild(timeEl);
+
+    const excerpt = formatCardExcerpt(ev.description);
+    if (excerpt) {
+      li.appendChild(createEventSummaryElement(excerpt, detailHref));
+    }
 
     li.appendChild(buildInteractiveBadgeRow(ev, { includeRecurrence: false }));
     list.appendChild(li);

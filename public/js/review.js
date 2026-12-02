@@ -331,6 +331,13 @@ function renderScrapeRuns(runs) {
   }).join('');
 }
 
+function formatDiffCell(value) {
+  if (window.CalendarLinks?.renderLinkedText) {
+    return window.CalendarLinks.renderLinkedText(value, { linkClass: 'diff-cell-link' });
+  }
+  return esc(value);
+}
+
 async function loadImports() {
   const { changes, runs } = await api('/api/imports');
   const container = document.getElementById('imports');
@@ -354,7 +361,7 @@ async function loadImports() {
 
     const card = document.createElement('article');
     card.className = 'card';
-    card.innerHTML = `<h3>Source update — ${esc(change.title)}</h3><p>Review these values before replacing the listing details.</p><table><thead><tr><th>Field</th><th>Current</th><th>Source proposes</th></tr></thead><tbody>${diffKeys.map(key => `<tr><th>${esc(key.replaceAll('_', ' '))}</th><td>${esc(current[key])}</td><td>${esc(proposed[key])}</td></tr>`).join('')}</tbody></table>`;
+    card.innerHTML = `<h3>Source update — ${esc(change.title)}</h3><p>Review these values before replacing the listing details.</p><table><thead><tr><th>Field</th><th>Current</th><th>Source proposes</th></tr></thead><tbody>${diffKeys.map(key => `<tr><th>${esc(key.replaceAll('_', ' '))}</th><td>${formatDiffCell(current[key])}</td><td>${formatDiffCell(proposed[key])}</td></tr>`).join('')}</tbody></table>`;
     for (const accept of [true, false]) {
       const button = document.createElement('button');
       button.type = 'button';

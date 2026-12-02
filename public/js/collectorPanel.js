@@ -47,7 +47,7 @@
     let pollTimer = null;
     let elapsedTimer = null;
     let waitingForExternalRun = false;
-    let terminalExpanded = true;
+    let terminalExpanded = false;
     let activeStartMs = null;
 
     function renderButtonState(isRunning, statusMessage = null) {
@@ -259,6 +259,7 @@
     async function startRun() {
       if (running) return;
       stopPolling();
+      terminalExpanded = false;
       renderButtonState(true, 'Running feed collector...');
       renderLiveStatus({
         running: true,
@@ -353,11 +354,13 @@
       stopPolling();
       stopElapsedTimer();
       activeStartMs = null;
+      terminalExpanded = false;
       renderButtonState(false);
       if (livePanelEl) {
         livePanelEl.hidden = true;
         livePanelEl.classList.remove('is-running', 'is-error');
       }
+      syncTerminalVisibility();
       if (sourcesEl) {
         sourcesEl.hidden = true;
         sourcesEl.replaceChildren();
@@ -367,6 +370,9 @@
     toggleBtn?.addEventListener('click', () => {
       terminalExpanded = !terminalExpanded;
       syncTerminalVisibility();
+      if (terminalExpanded && terminalEl) {
+        terminalEl.scrollTop = terminalEl.scrollHeight;
+      }
     });
 
     dismissBtn?.addEventListener('click', () => {

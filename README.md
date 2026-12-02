@@ -108,7 +108,7 @@ Before deploying publicly behind HTTPS (e.g., Render, Railway, Fly.io, Nginx, or
 npm run backup
 ```
 
-   - Schema migrations (`db.js`) run automatically and idempotently on startup (`PRAGMA user_version = 3` plus `scrape_runs.skipped_details_json`).
+- Schema migrations (`db.js`) run automatically and idempotently on startup (`PRAGMA user_version = 3` plus `scrape_runs.skipped_details_json`).
 
 ## Directory Layout
 

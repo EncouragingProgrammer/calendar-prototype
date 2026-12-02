@@ -214,3 +214,146 @@ test('createCollectorRunner streams live stderr progress from python_scraper.run
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('CollectorPanel defaults terminal log to hidden and resets to hidden on each new run', async () => {
+  const reviewHtml = readFileSync(join(repoRoot, 'public', 'review.html'), 'utf8');
+  assert.match(reviewHtml, /id="collector-terminal-toggle"[^>]*aria-expanded="false"[^>]*>Show log</);
+  assert.match(reviewHtml, /id="collector-terminal-log"[^>]*\bhidden\b/);
+
+  function makeEl(initial = {}) {
+    const listeners = new Map();
+    const attrs = new Map(Object.entries(initial.attrs || {}));
+    const classes = new Set();
+    return {
+      hidden: Boolean(initial.hidden),
+      disabled: false,
+      textContent: initial.textContent || '',
+      value: 0,
+      scrollTop: 0,
+      scrollHeight: 120,
+      classList: {
+        toggle: (name, force) => {
+          if (force === undefined) {
+            if (classes.has(name)) classes.delete(name);
+            else classes.add(name);
+          } else if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        remove: (...names) => names.forEach(n => classes.delete(n)),
+        contains: name => classes.has(name),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => attrs.get(k) ?? null,
+      removeAttribute: k => attrs.delete(k),
+      replaceChildren: () => {},
+      addEventListener: (type, fn) => listeners.set(type, fn),
+      click: () => listeners.get('click')?.({}),
+    };
+  }
+
+  const stageEl = makeEl();
+  const countsEl = makeEl();
+  const elapsedEl = makeEl();
+  const toggleBtn = makeEl({ textContent: 'Show log', attrs: { 'aria-expanded': 'false' } });
+  const dismissBtn = makeEl({ hidden: true });
+  const progressBarEl = makeEl();
+  const detailEl = makeEl();
+  const terminalEl = makeEl({ hidden: true });
+
+  const childMap = {
+    '#collector-live-stage': stageEl,
+    '#collector-live-counts': countsEl,
+    '#collector-live-elapsed': elapsedEl,
+    '#collector-terminal-toggle': toggleBtn,
+    '#collector-panel-dismiss': dismissBtn,
+    '#collector-progress-bar': progressBarEl,
+    '#collector-live-detail': detailEl,
+    '#collector-terminal-log': terminalEl,
+  };
+  const livePanelEl = { ...makeEl({ hidden: true }), querySelector: sel => childMap[sel] || null };
+  const statusEl = makeEl();
+  const runCollectorLabelEl = makeEl({ textContent: 'Run Collector Now' });
+  const runCollectorBtn = makeEl();
+  const sourcesEl = makeEl({ hidden: true });
+
+  const source = readFileSync(join(repoRoot, 'public', 'js', 'collectorPanel.js'), 'utf8');
+  const ctx = {
+    globalThis: {},
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  };
+  vm.runInNewContext(source, ctx);
+
+  const panel = ctx.globalThis.CollectorPanel.create({
+    api: async (path, method) => {
+      if (method === 'POST') return { ok: true, activeFeeds: 1, sources: [], message: 'Done.' };
+      return {
+        running: false,
+        stage: 'completed',
+        elapsedMs: 100,
+        completedSources: 1,
+        totalSources: 1,
+        percent: 100,
+        logs: [{ ts: '2028-01-01T00:00:00Z', level: 'info', text: 'Done.' }],
+        lastResult: { ok: true, activeFeeds: 1, sources: [], message: 'Done.' },
+        lastError: null,
+      };
+    },
+    esc: s => String(s ?? ''),
+    statusEl,
+    runCollectorBtn,
+    runCollectorLabelEl,
+    sourcesEl,
+    livePanelEl,
+  });
+
+  // Initial state is hidden with Show log
+  assert.equal(terminalEl.hidden, true);
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggleBtn.textContent, 'Show log');
+
+  // Expanding toggles visible; starting a new collector run collapses it back to hidden
+  toggleBtn.click();
+  assert.equal(terminalEl.hidden, false);
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(toggleBtn.textContent, 'Hide log');
+
+  await panel.startRun();
+  assert.equal(terminalEl.hidden, true);
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggleBtn.textContent, 'Show log');
+
+  panel.reset();
+});
+
+test('CalendarLinks renders clickable HTTP(S) links cleanly while escaping non-HTTP text', () => {
+  const source = readFileSync(join(repoRoot, 'public', 'js', 'linkify.js'), 'utf8');
+  const ctx = { globalThis: {}, URL };
+  vm.runInNewContext(source, ctx);
+  const { renderLinkedText } = ctx.globalThis.CalendarLinks;
+
+  assert.equal(renderLinkedText(null), '');
+  assert.equal(renderLinkedText(''), '');
+
+  assert.equal(
+    renderLinkedText('https://example.org/photos/gala.jpg'),
+    '<a class="diff-cell-link" href="https://example.org/photos/gala.jpg" target="_blank" rel="noopener noreferrer">https://example.org/photos/gala.jpg</a>',
+  );
+
+  assert.equal(
+    renderLinkedText('Register at https://tickets.example.org/event?id=42.'),
+    'Register at <a class="diff-cell-link" href="https://tickets.example.org/event?id=42" target="_blank" rel="noopener noreferrer">https://tickets.example.org/event?id=42</a>.',
+  );
+
+  assert.equal(
+    renderLinkedText('http://example.org/wiki/Town_(SK) more'),
+    '<a class="diff-cell-link" href="http://example.org/wiki/Town_(SK)" target="_blank" rel="noopener noreferrer">http://example.org/wiki/Town_(SK)</a> more',
+  );
+
+  const xssAttempt = renderLinkedText('<script>alert(1)</script> javascript:alert(1)');
+  assert.doesNotMatch(xssAttempt, /<a\b/);
+  assert.doesNotMatch(xssAttempt, /<script>/);
+  assert.match(xssAttempt, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+});
