@@ -185,7 +185,7 @@ function renderQueue() {
   visibleEvents = events.filter(matchesQueueFilter);
   const hasActiveFilter = Boolean((adminSearchInput?.value || '').trim() || (adminTownSelect?.value || '').trim());
   const emptyStateMarkup = filter === 'pending' && events.length === 0 && !hasActiveFilter
-    ? '<div class="card"><p><strong>No pending events yet.</strong> Click <strong>Run Collector Now</strong> above to fetch configured community feeds, or submit an event via <a href="/submit.html">Submit Event</a>.</p></div>'
+    ? '<div class="card"><p>No events in this view.</p><p>Click <strong>Run Collector Now</strong> above to fetch configured community feeds, or submit an event via <a href="/submit.html">Submit Event</a>.</p></div>'
     : '<p>No events in this view.</p>';
   queue.innerHTML = visibleEvents.length ? visibleEvents.map(event => {
     const formattedDateTime = window.CalendarDates.formatDateTimeRange(event.start_time, event.end_time);
