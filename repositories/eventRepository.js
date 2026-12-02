@@ -12,6 +12,15 @@ export function getEvent(id) {
   return db.prepare('SELECT * FROM events WHERE id = ?').get(id);
 }
 
+export function countByStatus() {
+  const counts = { pending: 0, approved: 0, rejected: 0, filtered: 0, archived: 0 };
+  const rows = db.prepare('SELECT status, COUNT(*) AS count FROM events GROUP BY status').all();
+  for (const row of rows) {
+    if (row.status in counts) counts[row.status] = Number(row.count);
+  }
+  return counts;
+}
+
 export function listEvents({ status, q = '', category = '', town = '' }) {
   const like = `%${q}%`;
   const normalizedTown = String(town || '').trim();

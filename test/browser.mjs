@@ -62,13 +62,25 @@ try {
   await page.locator('#duplicate-warning').waitFor({ state: 'visible' });
   assert.match(await page.locator('#duplicate-warning').textContent(), /Browser test community event/);
 
-  // 2. Review, auto-sync on login, manual collector trigger, edit, and approve via admin dashboard
+  // Submit a second event in Weyburn to exercise tab counts, queue filter, and bulk triage
+  await page.goto(`${base}/submit.html`);
+  await page.locator('[name=title]').fill('Second browser community event');
+  await page.locator('[name=start_time]').fill(`${todayDate}T19:00`);
+  await page.locator('[name=municipality]').selectOption('Weyburn');
+  await page.locator('[name=location]').fill('Cugnet Centre');
+  await page.locator('[type=submit]').click();
+  await page.getByText('Event submitted! It is now waiting in the review queue.').waitFor();
+
+  // 2. Review, auto-sync on login, tab counts, queue filter, undo toast, bulk approve, edit, and backup link
   await page.goto(`${base}/review.html`);
   assert.equal(await page.title(), 'Admin Dashboard — Community Calendar');
   await page.locator('[name=password]').fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Browser test community event' }).waitFor();
+  await page.getByRole('heading', { name: 'Second browser community event' }).waitFor();
   assert.equal(await page.locator('button[data-filter="filtered"]').isVisible(), true);
+  await page.waitForFunction(() => document.querySelector('[data-count-for="pending"]')?.textContent === '2');
+
   await page.waitForFunction(() => {
     const text = document.getElementById('admin-status')?.textContent || '';
     return text.includes('Collector ran: 0 active feeds configured');
@@ -79,14 +91,45 @@ try {
     const text = document.getElementById('scrape-runs')?.textContent || '';
     return text.includes('Python Collector');
   });
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+
+  // Queue search/municipality filter narrows without reloading
+  await page.locator('#admin-town').selectOption('Estevan');
+  assert.equal(await page.getByRole('heading', { name: 'Second browser community event' }).isVisible(), false);
+  assert.equal(await page.getByRole('heading', { name: 'Browser test community event' }).isVisible(), true);
+  await page.locator('#admin-town').selectOption('');
+  await page.getByRole('heading', { name: 'Second browser community event' }).waitFor();
+
+  // Edit first event and confirm provenance badge
+  await page.locator('.provenance-badge').filter({ hasText: 'Community Form' }).first().waitFor();
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   await page.locator('#edit-form [name=title]').fill('Edited browser event');
   await page.getByRole('button', { name: 'Save Changes' }).click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
-  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+
+  // Single approve triggers Undo toast, and Undo restores pending count to 2
+  await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
+  await page.locator('#undo-toast').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => document.querySelector('[data-count-for="pending"]')?.textContent === '1');
+  await page.locator('#undo-action-btn').click();
+  await page.waitForFunction(() => document.querySelector('[data-count-for="pending"]')?.textContent === '2');
+
+  // Bulk Select All + Approve Selected moves both to Live Approved
+  await page.locator('#select-all-events').check();
+  await page.locator('#bulk-approve-btn').click();
   await page.getByText('No events in this view.').waitFor();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-count-for="pending"]')?.textContent === '0'
+    && document.querySelector('[data-count-for="approved"]')?.textContent === '2');
+
   await page.getByRole('button', { name: 'Live Approved' }).click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
+  await page.getByRole('link', { name: 'View Live Page' }).first().waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#download-backup-btn').getAttribute('href'), '/api/admin/backup');
+  const hasUniqueIdsAdmin = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
+    return new Set(ids).size === ids.length;
+  });
+  assert.equal(hasUniqueIdsAdmin, true, 'Duplicate DOM IDs found on review.html');
 
   // 3. Desktop public calendar: Agenda default, WCAG badges, authenticated Admin Queue link, switcher & URL sync
   await page.goto(base);

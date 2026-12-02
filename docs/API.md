@@ -57,8 +57,11 @@ Response shape for `POST /api/ingest`:
 | `POST` | `/api/session` | Rate-limited (10 / 15 min) | Sign in with `{ "password": "..." }` and set `HttpOnly; SameSite=Strict` session cookie |
 | `DELETE` | `/api/session` | Session cookie | Destroy session and clear cookie |
 | `PUT` | `/api/events/:id` | Reviewer session | Update supplied editorial fields |
-| `POST` | `/api/events/:id/review` | Reviewer session | Set moderation `status` (`approved` \| `rejected` \| `pending` \| `archived` \| `filtered`) and internal `notes` |
+| `POST` | `/api/events/:id/review` | Reviewer session | Set moderation `status` (`approved` \| `rejected` \| `pending` \| `archived` \| `filtered`) and internal `notes`; returns previous state for Undo |
+| `POST` | `/api/events/bulk-review` | Reviewer session | Update status across selected `ids` (or per-item undo payloads) in one SQLite transaction |
 | `POST` | `/api/events/archive-past` | Reviewer session | Archive approved events whose end time (or start date end) has passed |
+| `GET` | `/api/admin/counts` | Reviewer session | Return live per-status event counts (`pending`, `approved`, `rejected`, `filtered`, `archived`) |
+| `GET` | `/api/admin/backup` | Reviewer session | Stream a consistent SQLite `.db` snapshot attachment (`Content-Type: application/vnd.sqlite3`) |
 | `POST` | `/api/admin/scrape` | Reviewer session | Concurrency-locked manual trigger executing `python -m python_scraper.run --json` against active feeds and returning counts + diagnostics |
 | `GET` | `/api/imports` | Reviewer session | List pending source updates and recent ingest runs |
 | `POST` | `/api/imports/resolve` | Reviewer session | Accept or dismiss a proposed source snapshot (`{ source_name, source_id, proposed, accept }`) |

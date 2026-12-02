@@ -23,21 +23,68 @@
   <main id="main-content" tabindex="-1">
     <p>Manage incoming community events, edit live listings, and inspect archived cold storage.</p>
 
-    <p id="admin-status" role="status" aria-live="polite"></p><form id="login-form"><label>Reviewer password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form><div id="admin-controls" hidden><button id="logout" type="button">Sign out</button><div class="admin-toolbar">
-      <div class="admin-filter-tabs">
-        <button type="button" data-filter="pending">Pending Review</button>
-        <button type="button" data-filter="approved">Live Approved</button>
-        <button type="button" data-filter="rejected">Rejected</button>
-        <button type="button" data-filter="filtered">Filtered</button>
-        <button type="button" data-filter="archived">Cold Storage (Archived)</button>
-      </div>
-      <div class="admin-toolbar-actions">
-        <button type="button" id="run-collector-btn">Run Collector Now</button>
-        <button type="button" id="archive-past-btn">Archive Past Events</button>
+    <p id="admin-status" role="status" aria-live="polite"></p>
+    <div id="undo-toast" class="undo-toast" role="status" aria-live="polite" hidden>
+      <span id="undo-toast-message"></span>
+      <div class="undo-toast-actions">
+        <button type="button" id="undo-action-btn">Undo</button>
+        <button type="button" id="undo-dismiss-btn" class="btn-secondary">Dismiss</button>
       </div>
     </div>
+    <form id="login-form"><label>Reviewer password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form>
+    <div id="admin-controls" hidden>
+      <div class="admin-toolbar">
+        <div class="admin-filter-tabs" role="group" aria-label="Moderation status queues">
+          <button type="button" data-filter="pending">Pending Review <span class="tab-count" data-count-for="pending">0</span></button>
+          <button type="button" data-filter="approved">Live Approved <span class="tab-count" data-count-for="approved">0</span></button>
+          <button type="button" data-filter="rejected">Rejected <span class="tab-count" data-count-for="rejected">0</span></button>
+          <button type="button" data-filter="filtered">Filtered <span class="tab-count" data-count-for="filtered">0</span></button>
+          <button type="button" data-filter="archived">Cold Storage <span class="tab-count" data-count-for="archived">0</span></button>
+        </div>
+        <div class="admin-toolbar-actions">
+          <button type="button" id="run-collector-btn">Run Collector Now</button>
+          <button type="button" id="archive-past-btn">Archive Past Events</button>
+          <a id="download-backup-btn" class="btn-secondary" href="/api/admin/backup" download>Download DB Backup</a>
+          <button id="logout" type="button">Sign out</button>
+        </div>
+      </div>
 
-    <div id="queue"></div><h2>Source changes</h2><div id="imports"></div><details><summary>Import history</summary><pre id="scrape-runs"></pre></details></div>
+      <div class="admin-queue-filters">
+        <label class="admin-filter-field" for="admin-search">
+          <span class="filter-label">Search queue</span>
+          <input id="admin-search" type="search" placeholder="Filter by title, venue, or source" autocomplete="off" />
+        </label>
+        <label class="admin-filter-field" for="admin-town">
+          <span class="filter-label">Town</span>
+          <select id="admin-town">
+            <option value="">All Towns</option>
+            <option value="Estevan">Estevan</option>
+            <option value="Weyburn">Weyburn</option>
+            <option value="Bienfait">Bienfait</option>
+            <option value="Macoun">Macoun</option>
+            <option value="Ocean Man First Nation">Ocean Man First Nation</option>
+            <option value="Online">Online</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="admin-bulk-bar">
+        <label class="bulk-select-all" for="select-all-events">
+          <input type="checkbox" id="select-all-events" />
+          <span>Select All</span>
+        </label>
+        <span id="selected-count" class="meta">0 selected</span>
+        <div class="admin-bulk-actions">
+          <button type="button" id="bulk-approve-btn" disabled>Approve Selected</button>
+          <button type="button" id="bulk-archive-btn" disabled>Archive Selected</button>
+        </div>
+      </div>
+
+      <div id="queue"></div>
+      <h2>Source changes</h2>
+      <div id="imports"></div>
+      <details><summary>Import history</summary><pre id="scrape-runs"></pre></details>
+    </div>
 
     <dialog id="edit-dialog">
       <form id="edit-form" method="dialog">
@@ -116,7 +163,7 @@
           <input type="text" name="photo_url" />
         </label>
 
-        <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
+        <div class="edit-dialog-actions">
           <button type="submit">Save Changes</button>
           <button type="button" id="cancel-edit">Cancel</button>
         </div>

@@ -731,6 +731,78 @@ test('POST /api/admin/scrape requires auth, reports empty config, and runs activ
   }
 });
 
+test('admin counts, bulk review, undo restore, and SQLite DB backup endpoint work securely', async () => {
+  assert.equal((await request('/api/admin/counts')).status, 401);
+  assert.equal((await request('/api/events/bulk-review', 'POST', { ids: [1], status: 'approved' })).status, 401);
+  assert.equal((await request('/api/admin/backup')).status, 401);
+
+  const loginRes = await request('/api/session', 'POST', { password: 'test-password-long' });
+  assert.equal(loginRes.status, 200);
+  const adminCookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+  try {
+    const countsBefore = await (await fetch(`${base}/api/admin/counts`, {
+      headers: { Cookie: adminCookie },
+    })).json();
+    const dbPending = db.prepare("SELECT id, status, review_notes FROM events WHERE status = 'pending' ORDER BY id LIMIT 2").all();
+    assert.equal(dbPending.length, 2);
+    assert.equal(
+      countsBefore.pending,
+      db.prepare("SELECT COUNT(*) AS n FROM events WHERE status = 'pending'").get().n,
+    );
+    assert.equal(
+      countsBefore.filtered,
+      db.prepare("SELECT COUNT(*) AS n FROM events WHERE status = 'filtered'").get().n,
+    );
+
+    // Bulk approve 2 pending items and check live counts + previous snapshot.
+    const bulkRes = await fetch(`${base}/api/events/bulk-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ ids: dbPending.map(r => r.id), status: 'approved' }),
+    });
+    assert.equal(bulkRes.status, 200);
+    const bulkBody = await bulkRes.json();
+    assert.equal(bulkBody.updated, 2);
+    assert.equal(bulkBody.previous.length, 2);
+
+    const countsAfterBulk = await (await fetch(`${base}/api/admin/counts`, {
+      headers: { Cookie: adminCookie },
+    })).json();
+    assert.equal(countsAfterBulk.pending, countsBefore.pending - 2);
+    assert.equal(countsAfterBulk.approved, countsBefore.approved + 2);
+
+    // Undo via bulk-review items payload restores exact prior counts.
+    const undoRes = await fetch(`${base}/api/events/bulk-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ items: bulkBody.previous }),
+    });
+    assert.equal(undoRes.status, 200);
+    const countsAfterUndo = await (await fetch(`${base}/api/admin/counts`, {
+      headers: { Cookie: adminCookie },
+    })).json();
+    assert.deepEqual(countsAfterUndo, countsBefore);
+
+    // Verify authenticated SQLite backup download streams a valid SQLite 3 database snapshot.
+    const backupRes = await fetch(`${base}/api/admin/backup`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(backupRes.status, 200);
+    assert.match(backupRes.headers.get('content-type'), /application\/vnd\.sqlite3/i);
+    assert.match(backupRes.headers.get('content-disposition'), /attachment;\s*filename="calendar-backup-\d{4}-\d{2}-\d{2}\.db"/);
+    assert.equal(backupRes.headers.get('cache-control'), 'no-store');
+    const backupBuf = Buffer.from(await backupRes.arrayBuffer());
+    assert.equal(backupBuf.subarray(0, 16).toString('utf8'), 'SQLite format 3\0');
+  } finally {
+    await fetch(`${base}/api/session`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: '{}',
+    });
+  }
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

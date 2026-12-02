@@ -5,6 +5,7 @@ import {
   invalid,
   text,
   localDate,
+  eventId,
   normalizeMunicipality,
   canonicalToken,
   computeDedupFingerprint,
@@ -70,6 +71,38 @@ export function listEvents(filters, isReviewer) {
     recurrence_summary: event.rrule ? describeRRule(event.rrule) : null,
   }));
 
+  if (isReviewer && filters.status === 'pending' && visibleBase.length > 0) {
+    const byDateCache = new Map();
+    for (const event of visibleBase) {
+      const dateKey = String(event.start_time || '').slice(0, 10);
+      if (dateKey && !byDateCache.has(dateKey)) {
+        byDateCache.set(dateKey, repository.findByLocalDate(dateKey));
+      }
+      const sameDayRows = dateKey ? byDateCache.get(dateKey) : [];
+      const canonTitle = canonicalToken(event.title);
+      const matches = new Map();
+
+      if (event.dedup_fingerprint) {
+        for (const row of repository.findByDedupFingerprint(event.dedup_fingerprint, event.id)) {
+          matches.set(row.id, toDuplicateSummary(row));
+        }
+      }
+      for (const row of sameDayRows) {
+        if (row.id === event.id || matches.has(row.id)) continue;
+        if (canonicalToken(row.title) !== canonTitle) continue;
+        if (
+          event.municipality &&
+          row.municipality &&
+          event.municipality.toLowerCase() !== row.municipality.toLowerCase()
+        ) {
+          continue;
+        }
+        matches.set(row.id, toDuplicateSummary(row));
+      }
+      event.duplicate_matches = [...matches.values()].slice(0, 5);
+    }
+  }
+
   if (expand) {
     const expanded = [];
     for (const event of visibleBase) {
@@ -129,11 +162,66 @@ export async function updateEvent(id, body) {
   repository.updateEvent(id, event);
 }
 
+export function getStatusCounts() {
+  return repository.countByStatus();
+}
+
 export function reviewEvent(id, body) {
   checkStatus(body.status);
-  const notes = text(body.notes, 'notes', 2000);
+  const existing = requireEvent(id);
+  const notes = body.notes === undefined ? existing.review_notes : text(body.notes, 'notes', 2000);
   const changed = repository.reviewEvent(id, body.status, notes, new Date().toISOString());
   if (!changed) throw Object.assign(new Error('Event not found'), { status: 404 });
+  return [{
+    id: existing.id,
+    status: existing.status,
+    notes: existing.review_notes ?? null,
+  }];
+}
+
+export function bulkReviewEvents(body) {
+  const entries = [];
+  if (Array.isArray(body?.items)) {
+    if (body.items.length === 0 || body.items.length > 200) {
+      throw invalid('Provide between 1 and 200 review items');
+    }
+    for (const item of body.items) {
+      const id = eventId(item?.id);
+      checkStatus(item?.status);
+      const notes = item?.notes === undefined ? undefined : text(item.notes, 'notes', 2000);
+      entries.push({ id, status: item.status, notes });
+    }
+  } else {
+    if (!Array.isArray(body?.ids) || body.ids.length === 0 || body.ids.length > 200) {
+      throw invalid('Select between 1 and 200 events');
+    }
+    checkStatus(body?.status);
+    const notes = body?.notes === undefined ? undefined : text(body.notes, 'notes', 2000);
+    const uniqueIds = [...new Set(body.ids.map(eventId))];
+    for (const id of uniqueIds) {
+      entries.push({ id, status: body.status, notes });
+    }
+  }
+
+  return repository.transaction(() => {
+    const previous = [];
+    const reviewedAt = new Date().toISOString();
+    for (const entry of entries) {
+      const existing = repository.getEvent(entry.id);
+      if (!existing) continue;
+      previous.push({
+        id: existing.id,
+        status: existing.status,
+        notes: existing.review_notes ?? null,
+      });
+      const nextNotes = entry.notes === undefined ? existing.review_notes : entry.notes;
+      repository.reviewEvent(entry.id, entry.status, nextNotes, reviewedAt);
+    }
+    if (previous.length === 0) {
+      throw Object.assign(new Error('No matching events found'), { status: 404 });
+    }
+    return { updated: previous.length, previous };
+  });
 }
 
 export function archivePastEvents() {
