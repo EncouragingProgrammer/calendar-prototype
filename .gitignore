@@ -5,6 +5,7 @@ __pycache__/
 venv/
 .http_cache.json
 *.http_cache.json
+python_scraper/sources/sources.json
 
 # JavaScript
 node_modules/

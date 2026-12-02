@@ -9,7 +9,11 @@ process.env.DATABASE_PATH = join(directory, 'browser.db');
 process.env.UPLOAD_DIR = join(directory, 'uploads');
 const { createApp } = await import('../app.js');
 const { db } = await import('../db.js');
-const server = createApp({ adminPassword: 'browser-test-password', sessionSecret: 'browser-test-session-secret' }).listen(0, '127.0.0.1');
+const server = createApp({
+  adminPassword: 'browser-test-password',
+  sessionSecret: 'browser-test-session-secret',
+  ingestApiKey: 'browser-test-ingest-key',
+}).listen(0, '127.0.0.1');
 await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({
@@ -29,18 +33,20 @@ try {
   const todayDate = new Date().toISOString().slice(0, 10);
   const startTime = `${todayDate}T18:00`;
 
-  // 0. Clean welcoming empty state before any approved events exist
+  // 0. Clean welcoming empty state before any approved events exist & Admin Queue hidden anonymously
   await page.goto(base);
   await page.getByRole('heading', { name: 'No upcoming events published yet' }).waitFor();
   assert.equal(await page.locator('#agenda-view a[href="/submit.html"]').isVisible(), true);
+  assert.equal(await page.locator('#nav-admin-link').isVisible(), false);
   const hasUniqueIdsEmpty = await page.evaluate(() => {
     const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
     return new Set(ids).size === ids.length;
   });
   assert.equal(hasUniqueIdsEmpty, true, 'Duplicate DOM IDs found in empty state');
 
-  // 1. Submit event and verify duplicate warning UX on submit.html
+  // 1. Submit event and verify duplicate warning UX on submit.html (Admin Queue still hidden anonymously)
   await page.goto(`${base}/submit.html`);
+  assert.equal(await page.locator('#nav-admin-link').isVisible(), false);
   await page.locator('[name=title]').fill('Browser test community event');
   await page.locator('[name=start_time]').fill(startTime);
   await page.locator('[name=municipality]').selectOption('Estevan');
@@ -56,13 +62,23 @@ try {
   await page.locator('#duplicate-warning').waitFor({ state: 'visible' });
   assert.match(await page.locator('#duplicate-warning').textContent(), /Browser test community event/);
 
-  // 2. Review, edit, and approve via admin dashboard
+  // 2. Review, auto-sync on login, manual collector trigger, edit, and approve via admin dashboard
   await page.goto(`${base}/review.html`);
   assert.equal(await page.title(), 'Admin Dashboard — Community Calendar');
   await page.locator('[name=password]').fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Browser test community event' }).waitFor();
   assert.equal(await page.locator('button[data-filter="filtered"]').isVisible(), true);
+  await page.waitForFunction(() => {
+    const text = document.getElementById('admin-status')?.textContent || '';
+    return text.includes('Collector ran: 0 active feeds configured');
+  });
+  await page.locator('#run-collector-btn').click();
+  await page.waitForFunction(() => !document.getElementById('run-collector-btn')?.disabled);
+  await page.waitForFunction(() => {
+    const text = document.getElementById('scrape-runs')?.textContent || '';
+    return text.includes('Python Collector');
+  });
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.locator('#edit-form [name=title]').fill('Edited browser event');
   await page.getByRole('button', { name: 'Save Changes' }).click();
@@ -72,8 +88,9 @@ try {
   await page.getByRole('button', { name: 'Live Approved' }).click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
 
-  // 3. Desktop public calendar: Agenda default, WCAG badges, unique IDs, switcher & URL sync
+  // 3. Desktop public calendar: Agenda default, WCAG badges, authenticated Admin Queue link, switcher & URL sync
   await page.goto(base);
+  await page.locator('#nav-admin-link').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#view-agenda').getAttribute('aria-pressed'), 'true');
   const agendaLink = page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first();
   await agendaLink.waitFor({ state: 'visible' });
@@ -103,9 +120,10 @@ try {
   assert.match(icsSubscribeHref, /town=Estevan/);
   assert.match(icsSubscribeHref, /category=Community/);
 
-  // 4. Event detail navigation, .ics download link, and Schema.org JSON-LD
+  // 4. Event detail navigation, authenticated Admin Queue link, .ics download link, and Schema.org JSON-LD
   await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
+  await page.locator('#nav-admin-link').waitFor({ state: 'visible' });
   assert.match(await page.getByRole('link', { name: 'Share on Facebook' }).getAttribute('href'), /sharer.php\?u=/);
   const icsHref = await page.locator('#event-ics-link').getAttribute('href');
   assert.match(icsHref, /^\/events\/\d+\.ics$/);
@@ -124,6 +142,10 @@ try {
     return new Set(ids).size === ids.length;
   });
   assert.equal(hasUniqueIdsDetail, true, 'Duplicate DOM IDs found on event detail page');
+
+  // Verify Admin Queue link also un-hides on submit.html when authenticated
+  await page.goto(`${base}/submit.html`);
+  await page.locator('#nav-admin-link').waitFor({ state: 'visible' });
 
   // 5. Mobile viewport check (390x844): Agenda default, unique IDs, zero horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 });

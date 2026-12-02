@@ -1,8 +1,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -578,6 +579,156 @@ finally:
   assert.equal(summary.ics_count, 3);
   assert.equal(summary.jsonld_count, 5);
   assert.equal(summary.blocked_count, 3);
+});
+
+test('POST /api/admin/scrape requires auth, reports empty config, and runs active feeds end-to-end', async () => {
+  // Anonymous /api/session stays cookie-free and returns authenticated: false.
+  const anonSession = await fetch(`${base}/api/session`);
+  assert.equal(anonSession.status, 200);
+  assert.equal(anonSession.headers.get('set-cookie'), null);
+  assert.deepEqual(await anonSession.json(), { authenticated: false });
+
+  // Unauthenticated scrape requests are rejected with 401.
+  const unauthScrape = await request('/api/admin/scrape', 'POST', {});
+  assert.equal(unauthScrape.status, 401);
+
+  const loginRes = await request('/api/session', 'POST', { password: 'test-password-long' });
+  assert.equal(loginRes.status, 200);
+  const adminCookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+  const prevSourcesConfig = process.env.SCRAPER_SOURCES_CONFIG;
+  delete process.env.SCRAPER_SOURCES_CONFIG;
+
+  let localFeedServer;
+  try {
+    // 1. Default run with no active sources returns structured 0-feed message and logs to scrape_runs.
+    const emptyScrapeRes = await fetch(`${base}/api/admin/scrape`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: '{}',
+    });
+    assert.equal(emptyScrapeRes.status, 200);
+    assert.equal(emptyScrapeRes.headers.get('cache-control'), 'no-store');
+    const emptyBody = await emptyScrapeRes.json();
+    assert.equal(emptyBody.ok, true);
+    assert.equal(emptyBody.activeFeeds, 0);
+    assert.equal(emptyBody.fetched, 0);
+    assert.equal(emptyBody.accepted, 0);
+    assert.equal(emptyBody.duplicates, 0);
+    assert.equal(emptyBody.filtered, 0);
+    assert.equal(
+      emptyBody.message,
+      'Collector ran: 0 active feeds configured (enable feeds in python_scraper/sources/sources.json or SCRAPER_SOURCES_CONFIG).',
+    );
+
+    const importsAfterEmpty = await (await fetch(`${base}/api/imports`, {
+      headers: { Cookie: adminCookie },
+    })).json();
+    assert.ok(importsAfterEmpty.runs.some(r => r.source_name === 'Python Collector'));
+
+    // 2. Configured local .ics feed ingests new events into pending moderation queue.
+    const feedIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//SE SK Test Feed//EN',
+      'BEGIN:VEVENT',
+      'UID:admin-scrape-estevan-2027',
+      'DTSTART:20270515T180000',
+      'DTEND:20270515T200000',
+      'SUMMARY:Estevan Civic Makers Evening',
+      'DESCRIPTION:Community workshop at Affinity Place.',
+      'LOCATION:Affinity Place, Estevan, SK',
+      'CATEGORIES:Community',
+      'URL:https://example.org/se-sk/makers-evening',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:admin-scrape-macoun-2027',
+      'DTSTART:20270520T140000',
+      'DTEND:20270520T160000',
+      'SUMMARY:Macoun Heritage Tea Afternoon',
+      'DESCRIPTION:Neighborhood gathering at the hall.',
+      'LOCATION:Macoun Memorial Hall, Macoun, SK',
+      'CATEGORIES:Community',
+      'URL:https://example.org/se-sk/macoun-tea',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    localFeedServer = createServer((req, res) => {
+      if (req.url === '/robots.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('User-agent: *\nAllow: /\n');
+        return;
+      }
+      if (req.url === '/civic.ics') {
+        res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8' });
+        res.end(feedIcs);
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise(resolve => localFeedServer.listen(0, '127.0.0.1', resolve));
+    const feedPort = localFeedServer.address().port;
+
+    const configPath = join(directory, 'test-sources.json');
+    writeFileSync(configPath, JSON.stringify({
+      sources: [
+        {
+          source_id: 'disabled-feed-entry',
+          name: 'Disabled Entry',
+          municipality: 'Bienfait',
+          feed_type: 'ics',
+          feed_url: `http://127.0.0.1:${feedPort}/civic.ics`,
+          enabled: false,
+        },
+        {
+          source_id: 'enabled-civic-feed',
+          name: 'Estevan & Area Civic Test Feed',
+          municipality: 'Estevan',
+          license_type: 'open_municipal_feed',
+          feed_type: 'ics',
+          feed_url: `http://127.0.0.1:${feedPort}/civic.ics`,
+          enabled: true,
+        },
+      ],
+    }));
+
+    process.env.SCRAPER_SOURCES_CONFIG = configPath;
+    const activeScrapeRes = await fetch(`${base}/api/admin/scrape`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: '{}',
+    });
+    assert.equal(activeScrapeRes.status, 200);
+    const activeBody = await activeScrapeRes.json();
+    assert.equal(activeBody.ok, true);
+    assert.equal(activeBody.activeFeeds, 1);
+    assert.equal(activeBody.disabledCount, 1);
+    assert.equal(activeBody.fetched, 2);
+    assert.equal(activeBody.accepted, 2);
+    assert.equal(activeBody.duplicates, 0);
+    assert.equal(activeBody.filtered, 0);
+
+    const pendingAfterScrape = db
+      .prepare("SELECT external_uid, status FROM events WHERE external_source_id = 'enabled-civic-feed'")
+      .all();
+    assert.equal(pendingAfterScrape.length, 2);
+    assert.ok(pendingAfterScrape.every(row => row.status === 'pending'));
+  } finally {
+    if (localFeedServer) {
+      await new Promise(resolve => localFeedServer.close(resolve));
+    }
+    if (prevSourcesConfig === undefined) {
+      delete process.env.SCRAPER_SOURCES_CONFIG;
+    } else {
+      process.env.SCRAPER_SOURCES_CONFIG = prevSourcesConfig;
+    }
+    await fetch(`${base}/api/session`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: '{}',
+    });
+  }
 });
 
 test('rate limit failures return the same JSON error shape', async () => {

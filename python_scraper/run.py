@@ -16,7 +16,7 @@ from python_scraper.fetcher import PoliteFetcher
 from python_scraper.filters import keep_event
 from python_scraper.normalizer import normalize_event
 from python_scraper.parsers import parse_ics_events, parse_jsonld_events
-from python_scraper.sources import SOURCES, load_sources
+from python_scraper.sources import inspect_feed_sources, load_sources
 
 
 class _LocalFixtureSource:
@@ -58,14 +58,15 @@ def run_collection(
     cache_path=None,
     sources_config=None,
     fixture_dir=None,
+    json_output=False,
 ):
     """Collect, normalize, filter-check, and optionally push events to POST /api/ingest."""
+    config_info = {"config_path": None, "enabled": [], "disabled_count": 0}
     if fixture_dir:
         sources_to_run = [_LocalFixtureSource(fixture_dir)]
-    elif sources_config or os.environ.get("SCRAPER_SOURCES_CONFIG"):
-        sources_to_run = load_sources(sources_config)
     else:
-        sources_to_run = list(SOURCES)
+        config_info = inspect_feed_sources(sources_config)
+        sources_to_run = list(config_info["enabled"])
 
     if not sources_to_run:
         if dry_run:
@@ -81,10 +82,31 @@ def run_collection(
                     indent=2,
                 )
             )
+        elif json_output:
+            print(
+                json.dumps(
+                    {
+                        "dry_run": False,
+                        "config_path": config_info["config_path"],
+                        "active_feeds": 0,
+                        "disabled_count": config_info["disabled_count"],
+                        "fetched": 0,
+                        "accepted": 0,
+                        "created": 0,
+                        "updated": 0,
+                        "unchanged": 0,
+                        "duplicates": 0,
+                        "filtered": 0,
+                        "errors": [],
+                        "message": "Collector ran: 0 active feeds configured (enable feeds in python_scraper/sources/sources.json or SCRAPER_SOURCES_CONFIG).",
+                    }
+                )
+            )
         else:
             print(
                 "No live sources enabled. Configure a verified feed JSON via "
-                "--sources-config or SCRAPER_SOURCES_CONFIG (see python_scraper/sources/sources.example.json)."
+                "python_scraper/sources/sources.json, --sources-config, or SCRAPER_SOURCES_CONFIG "
+                "(see python_scraper/sources/sources.example.json)."
             )
         return 0
 
@@ -131,15 +153,76 @@ def run_collection(
         print(json.dumps(output, indent=2))
         return 1 if source_failures else 0
 
+    if not all_normalized:
+        message = (
+            f"Collector ran across {len(sources_to_run)} active feed(s): 0 events found."
+        )
+        if json_output:
+            print(
+                json.dumps(
+                    {
+                        "dry_run": False,
+                        "config_path": config_info["config_path"],
+                        "active_feeds": len(sources_to_run),
+                        "disabled_count": config_info["disabled_count"],
+                        "fetched": 0,
+                        "accepted": 0,
+                        "created": 0,
+                        "updated": 0,
+                        "unchanged": 0,
+                        "duplicates": 0,
+                        "filtered": 0,
+                        "errors": [],
+                        "message": message,
+                    }
+                )
+            )
+        else:
+            print(message)
+        return 1 if source_failures else 0
+
     target_url = api_url or os.environ.get(
         "INGEST_API_URL", "http://127.0.0.1:3000/api/ingest"
     )
     target_key = api_key if api_key is not None else os.environ.get("INGEST_API_KEY", "")
     client = IngestClient(api_url=target_url, api_key=target_key)
     summary = client.post_batch(all_normalized)
-    print(f"Ingest complete: {format_summary(summary)}")
-    if summary.get("errors"):
-        for err in summary["errors"]:
+    created = summary.get("created", 0)
+    updated = summary.get("updated", 0)
+    unchanged = summary.get("unchanged", 0)
+    duplicates = summary.get("duplicate", 0)
+    filtered = summary.get("filtered", 0)
+    accepted = created + updated
+    errors = list(summary.get("errors", []))
+    if json_output:
+        message = (
+            f"Collector ran across {len(sources_to_run)} active feed(s): "
+            f"{len(all_normalized)} fetched, {accepted} queued for review, "
+            f"{duplicates} duplicates, {filtered} filtered."
+        )
+        print(
+            json.dumps(
+                {
+                    "dry_run": False,
+                    "config_path": config_info["config_path"],
+                    "active_feeds": len(sources_to_run),
+                    "disabled_count": config_info["disabled_count"],
+                    "fetched": len(all_normalized),
+                    "accepted": accepted,
+                    "created": created,
+                    "updated": updated,
+                    "unchanged": unchanged,
+                    "duplicates": duplicates,
+                    "filtered": filtered,
+                    "errors": errors,
+                    "message": message,
+                }
+            )
+        )
+    else:
+        print(f"Ingest complete: {format_summary(summary)}")
+    if errors:
+        for err in errors:
             print(f"[INGEST ERROR] {err}", file=sys.stderr)
         return 1
     return 1 if source_failures else 0
@@ -153,6 +236,11 @@ def main(argv=None):
         "--dry-run",
         action="store_true",
         help="Collect and normalize events without posting to POST /api/ingest.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print a single JSON summary line to stdout.",
     )
     parser.add_argument("--api-url", default=None, help="Override POST /api/ingest URL.")
     parser.add_argument("--api-key", default=None, help="Override X-Ingest-Key value.")
@@ -179,6 +267,7 @@ def main(argv=None):
         cache_path=args.cache_path,
         sources_config=args.sources_config,
         fixture_dir=args.fixture_dir,
+        json_output=args.json,
     )
 
 

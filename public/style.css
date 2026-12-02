@@ -730,6 +730,20 @@ button[aria-pressed="true"] {
 }
 
 /* ---------- Admin / review & modal styles ---------- */
+.admin-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.admin-filter-tabs,
+.admin-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
 #edit-dialog { width: min(95vw, 650px); max-height: 90vh; overflow: auto; border: 1px solid var(--muted); border-radius: 10px; }
 #edit-form label { display: grid; gap: .35rem; margin-bottom: .8rem; }
 #edit-form input, #edit-form textarea, #edit-form select { width: 100%; padding: .6rem; font: inherit; min-height: 44px; }

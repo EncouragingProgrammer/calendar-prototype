@@ -6,13 +6,13 @@ This package uses **Python 3 standard library modules only** (zero `pip install`
 
 ### 1. Configure Verified Regional Sources
 
-Copy `python_scraper/sources/sources.example.json` to an untracked config file (for example `sources.local.json`), enable verified municipal or partner `.ics`/JSON-LD URLs, and run a dry-run check first:
+Copy `python_scraper/sources/sources.example.json` to an untracked `python_scraper/sources/sources.json` file (or pass `--sources-config` / `SCRAPER_SOURCES_CONFIG`), enable verified municipal or partner `.ics`/JSON-LD URLs, and run a dry-run check first:
 
 ```powershell
-python -m python_scraper.run --sources-config sources.local.json --dry-run
+python -m python_scraper.run --sources-config python_scraper/sources/sources.json --dry-run
 ```
 
-Without `--sources-config` or `SCRAPER_SOURCES_CONFIG`, zero external requests are sent and `run.py` exits cleanly with `collected: 0`.
+Without `python_scraper/sources/sources.json`, `--sources-config`, or `SCRAPER_SOURCES_CONFIG`, zero external requests are sent and `run.py` exits cleanly with `collected: 0`.
 
 ### 2. Live Ingestion to Express (`POST /api/ingest`)
 
@@ -45,7 +45,8 @@ python -m python_scraper.run --fixture-dir test/fixtures --dry-run
 | Flag | Env Variable | Default | Purpose |
 | --- | --- | --- | --- |
 | `--dry-run` | — | `false` | Collect, normalize, and report counts without posting to `/api/ingest` |
-| `--sources-config` | `SCRAPER_SOURCES_CONFIG` | unset | Path to JSON config defining verified municipal/community feeds |
+| `--json` | — | `false` | Print a single structured JSON summary line (used by `POST /api/admin/scrape`) |
+| `--sources-config` | `SCRAPER_SOURCES_CONFIG` | `sources.json` (if present) | Path to JSON config defining verified municipal/community feeds |
 | `--api-url` | `INGEST_API_URL` | `http://127.0.0.1:3000/api/ingest` | Override target Express ingestion endpoint |
 | `--api-key` | `INGEST_API_KEY` | unset | Provide `X-Ingest-Key` header value |
 | `--cache-path` | — | unset | Persist HTTP `ETag` and `Last-Modified` validators across runs |

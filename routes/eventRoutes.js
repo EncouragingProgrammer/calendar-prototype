@@ -4,7 +4,7 @@ import { ingestBatch } from '../services/ingestion.js';
 import { text, eventId } from '../services/validation.js';
 import { PUBLIC_CACHE_CONTROL } from './feedRoutes.js';
 
-export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit }) {
+export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit, runCollector }) {
   const router = Router();
   router.get('/events', (req, res) => {
     const isReviewer = !!req.session?.admin;
@@ -28,6 +28,13 @@ export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLi
   });
   router.post('/events/archive-past', requireAdmin, (req, res) => {
     res.json({ archived: events.archivePastEvents() });
+  });
+  router.post('/admin/scrape', requireAdmin, async (req, res) => {
+    if (typeof runCollector !== 'function') {
+      return res.status(503).json({ error: 'Collector runner is not configured' });
+    }
+    const result = await runCollector(req);
+    res.json(result);
   });
   router.post('/ingest', requireIngestKey, (req, res) => {
     res.json(ingestBatch(req.body));

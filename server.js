@@ -12,6 +12,7 @@ import { createFeedRoutes } from './routes/feedRoutes.js';
 import { createSessionRoutes } from './routes/sessionRoutes.js';
 import { uploadDirectory } from './services/images.js';
 import { passwordMatches } from './services/sessionService.js';
+import { createCollectorRunner } from './services/collectorService.js';
 
 export function createApp({
   adminPassword,
@@ -71,8 +72,9 @@ export function createApp({
   const loginLimit = rateLimit({ windowMs: 15 * 60000, limit: 10, message: { error: 'Too many login attempts. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   const submissionLimit = rateLimit({ windowMs: 15 * 60000, limit: 20, message: { error: 'Too many submissions. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   const duplicateCheckLimit = rateLimit({ windowMs: 15 * 60000, limit: 60, message: { error: 'Too many duplicate checks. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
+  const runCollector = createCollectorRunner({ ingestApiKey });
   app.use('/api', createSessionRoutes({ adminPassword, loginLimit }));
-  app.use('/api', createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit }));
+  app.use('/api', createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit, runCollector }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found' }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);

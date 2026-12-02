@@ -59,5 +59,6 @@ Response shape for `POST /api/ingest`:
 | `PUT` | `/api/events/:id` | Reviewer session | Update supplied editorial fields |
 | `POST` | `/api/events/:id/review` | Reviewer session | Set moderation `status` (`approved` \| `rejected` \| `pending` \| `archived` \| `filtered`) and internal `notes` |
 | `POST` | `/api/events/archive-past` | Reviewer session | Archive approved events whose end time (or start date end) has passed |
+| `POST` | `/api/admin/scrape` | Reviewer session | Concurrency-locked manual trigger executing `python -m python_scraper.run --json` against active feeds and returning counts + diagnostics |
 | `GET` | `/api/imports` | Reviewer session | List pending source updates and recent ingest runs |
 | `POST` | `/api/imports/resolve` | Reviewer session | Accept or dismiss a proposed source snapshot (`{ source_name, source_id, proposed, accept }`) |

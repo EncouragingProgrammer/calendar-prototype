@@ -1,57 +1,66 @@
 {
   "sources": [
     {
-      "source_id": "estevan-municipal-rec",
-      "name": "City of Estevan Municipal & Recreation Calendar",
+      "source_id": "estevan-arts-council",
+      "name": "Estevan Arts Council Events",
       "municipality": "Estevan",
       "license_type": "open_municipal_feed",
       "feed_type": "ics",
-      "feed_url": "https://example.org/replace-with-verified-estevan-feed.ics",
+      "feed_url": "https://estevanartscouncil.org/events/?ical=1",
       "enabled": false
     },
     {
-      "source_id": "estevan-public-library",
-      "name": "Estevan Public Library Programs",
+      "source_id": "estevan-tourism",
+      "name": "Tourism Estevan Events",
       "municipality": "Estevan",
       "license_type": "open_municipal_feed",
       "feed_type": "jsonld",
-      "feed_url": "https://example.org/replace-with-verified-estevan-library.html",
+      "feed_url": "https://tourismestevan.ca/events/",
       "enabled": false
     },
     {
-      "source_id": "weyburn-municipal-rec",
-      "name": "City of Weyburn Community & Recreation Schedule",
+      "source_id": "weyburn-municipal-events",
+      "name": "City of Weyburn Community Events",
       "municipality": "Weyburn",
       "license_type": "open_municipal_feed",
       "feed_type": "ics",
-      "feed_url": "https://example.org/replace-with-verified-weyburn-feed.ics",
+      "feed_url": "https://weyburn.ca/events/?ical=1",
+      "enabled": false
+    },
+    {
+      "source_id": "weyburn-tourism-events",
+      "name": "Weyburn Tourism Events",
+      "municipality": "Weyburn",
+      "license_type": "open_municipal_feed",
+      "feed_type": "ics",
+      "feed_url": "https://weyburntourism.com/events/?ical=1",
       "enabled": false
     },
     {
       "source_id": "bienfait-community",
-      "name": "Town of Bienfait Community & Arena Schedule",
+      "name": "Town of Bienfait Events",
       "municipality": "Bienfait",
       "license_type": "open_municipal_feed",
       "feed_type": "ics",
-      "feed_url": "https://example.org/replace-with-verified-bienfait-feed.ics",
+      "feed_url": "https://bienfait.prairie.town/events.ics",
       "enabled": false
     },
     {
-      "source_id": "macoun-community-library",
-      "name": "Village of Macoun & Library Programs",
+      "source_id": "macoun-community",
+      "name": "Village of Macoun Community Calendar",
       "municipality": "Macoun",
       "license_type": "open_municipal_feed",
       "feed_type": "jsonld",
-      "feed_url": "https://example.org/replace-with-verified-macoun-events.html",
+      "feed_url": "https://villageofmacoun.ca/",
       "enabled": false
     },
     {
       "source_id": "ocean-man-first-nation",
-      "name": "Ocean Man First Nation Community & Cultural Events",
+      "name": "Ocean Man First Nation Community Events",
       "municipality": "Ocean Man First Nation",
       "license_type": "written_partner_agreement",
       "feed_type": "jsonld",
-      "feed_url": "https://example.org/replace-with-verified-ocean-man-events.html",
+      "feed_url": "https://oceanman1990.com/",
       "enabled": false
     }
   ]

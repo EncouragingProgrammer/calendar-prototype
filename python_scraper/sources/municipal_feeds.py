@@ -131,15 +131,20 @@ DEFAULT_REGIONAL_SLOTS = (
 )
 
 
-def load_feed_sources(config_path=None):
-    """Load enabled FeedSource instances from a JSON config path or SCRAPER_SOURCES_CONFIG."""
-    resolved_path = config_path or os.environ.get("SCRAPER_SOURCES_CONFIG")
-    if not resolved_path:
-        return []
+DEFAULT_LOCAL_CONFIG_PATH = Path(__file__).resolve().parent / "sources.json"
 
-    path = Path(resolved_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Sources config file not found: {path}")
+
+def inspect_feed_sources(config_path=None):
+    """Resolve and inspect configured feeds from config_path, SCRAPER_SOURCES_CONFIG, or local sources.json."""
+    explicit_path = config_path or os.environ.get("SCRAPER_SOURCES_CONFIG")
+    if explicit_path:
+        path = Path(explicit_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Sources config file not found: {path}")
+    elif DEFAULT_LOCAL_CONFIG_PATH.exists():
+        path = DEFAULT_LOCAL_CONFIG_PATH
+    else:
+        return {"config_path": None, "enabled": [], "disabled_count": 0}
 
     payload = json.loads(path.read_text(encoding="utf-8"))
     raw_entries = payload.get("sources", []) if isinstance(payload, dict) else payload
@@ -147,11 +152,13 @@ def load_feed_sources(config_path=None):
         raise ValueError("Sources config must be a JSON array or object with a 'sources' list")
 
     sources = []
+    disabled_count = 0
     for entry in raw_entries:
         if not isinstance(entry, dict):
             continue
         feed_url = (entry.get("feed_url") or "").strip()
         if not entry.get("enabled") or not feed_url:
+            disabled_count += 1
             continue
         sources.append(
             FeedSource(
@@ -164,4 +171,13 @@ def load_feed_sources(config_path=None):
                 enabled=True,
             )
         )
-    return sources
+    return {
+        "config_path": str(path),
+        "enabled": sources,
+        "disabled_count": disabled_count,
+    }
+
+
+def load_feed_sources(config_path=None):
+    """Load enabled FeedSource instances from a JSON config path, env var, or local sources.json."""
+    return inspect_feed_sources(config_path)["enabled"]

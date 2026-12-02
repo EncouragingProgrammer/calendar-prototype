@@ -1,0 +1,116 @@
+import { execFile } from 'node:child_process';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { startScrapeRun, finishScrapeRun } from './eventService.js';
+
+const execFileAsync = promisify(execFile);
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+
+function parseCollectorJson(stdout) {
+  const trimmed = String(stdout || '').trim();
+  if (!trimmed) return null;
+  const lines = trimmed.split(/\r?\n/).reverse();
+  for (const line of lines) {
+    try {
+      return JSON.parse(line);
+    } catch {
+      // Keep scanning in case earlier diagnostic text appeared on stdout.
+    }
+  }
+  return null;
+}
+
+export function createCollectorRunner({ ingestApiKey } = {}) {
+  let running = false;
+
+  return async function runCollector(req) {
+    if (running) {
+      throw Object.assign(
+        new Error('Collector is already running. Please wait for the current run to finish.'),
+        { status: 409 },
+      );
+    }
+
+    running = true;
+    const runId = startScrapeRun('Python Collector');
+    const localPort = req.socket?.localPort || Number(process.env.PORT || 3000);
+    const localIngestUrl = `http://127.0.0.1:${localPort}/api/ingest`;
+    const activeKey = ingestApiKey || process.env.INGEST_API_KEY || '';
+
+    try {
+      let stdout = '';
+      let stderr = '';
+      let exitError = null;
+
+      try {
+        ({ stdout, stderr } = await execFileAsync(
+          'python',
+          ['-m', 'python_scraper.run', '--json', '--api-url', localIngestUrl],
+          {
+            cwd: repoRoot,
+            encoding: 'utf8',
+            timeout: 60000,
+            env: {
+              ...process.env,
+              INGEST_API_KEY: activeKey,
+            },
+          },
+        ));
+      } catch (err) {
+        stdout = err.stdout || '';
+        stderr = err.stderr || err.message || '';
+        exitError = err;
+      }
+
+      const parsed = parseCollectorJson(stdout);
+      if (!parsed) {
+        const message = (stderr || exitError?.message || 'Collector failed to produce a JSON summary').trim();
+        finishScrapeRun(runId, { added: 0, updated: 0, skipped: 0 }, [message]);
+        throw Object.assign(new Error(message), { status: 500 });
+      }
+
+      const stderrText = String(stderr || '').trim();
+      const errors = Array.isArray(parsed.errors) ? [...parsed.errors] : [];
+      if (exitError && stderrText && !errors.length) {
+        errors.push(stderrText);
+      }
+
+      const created = Number(parsed.created || 0);
+      const updated = Number(parsed.updated || 0);
+      const unchanged = Number(parsed.unchanged || 0);
+      const duplicates = Number(parsed.duplicates || 0);
+      const filtered = Number(parsed.filtered || 0);
+      const accepted = Number(parsed.accepted ?? (created + updated));
+
+      finishScrapeRun(
+        runId,
+        {
+          added: created,
+          updated,
+          skipped: unchanged + duplicates + filtered,
+        },
+        errors,
+      );
+
+      return {
+        ok: errors.length === 0,
+        activeFeeds: Number(parsed.active_feeds || 0),
+        disabledCount: Number(parsed.disabled_count || 0),
+        fetched: Number(parsed.fetched || 0),
+        accepted,
+        created,
+        updated,
+        unchanged,
+        duplicates,
+        filtered,
+        errors,
+        message: parsed.message || 'Collector run completed.',
+        stdout: String(stdout || '').trim(),
+        stderr: stderrText,
+      };
+    } finally {
+      running = false;
+    }
+  };
+}

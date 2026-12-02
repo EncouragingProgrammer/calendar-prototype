@@ -4,8 +4,10 @@ const loginForm = document.getElementById('login-form');
 const controls = document.getElementById('admin-controls');
 const dialog = document.getElementById('edit-dialog');
 const editForm = document.getElementById('edit-form');
+const runCollectorBtn = document.getElementById('run-collector-btn');
 let filter = 'pending';
 let events = [];
+let collectorRunning = false;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 async function api(path, method = 'GET', data) {
@@ -77,13 +79,40 @@ async function refreshSession() {
   queue.replaceChildren();
   if (authenticated) await load();
 }
+async function runCollector() {
+  if (collectorRunning) return;
+  collectorRunning = true;
+  if (runCollectorBtn) {
+    runCollectorBtn.disabled = true;
+    runCollectorBtn.textContent = 'Running collector...';
+  }
+  statusEl.textContent = 'Running feed collector...';
+  try {
+    const result = await api('/api/admin/scrape', 'POST', {});
+    statusEl.textContent = result.message || 'Collector run completed.';
+    if (!controls.hidden && !dialog.open) {
+      await load();
+    } else if (!controls.hidden) {
+      await loadImports();
+    }
+  } catch (error) {
+    statusEl.textContent = error.message;
+  } finally {
+    collectorRunning = false;
+    if (runCollectorBtn) {
+      runCollectorBtn.disabled = false;
+      runCollectorBtn.textContent = 'Run Collector Now';
+    }
+  }
+}
 loginForm.addEventListener('submit', event => {
   event.preventDefault();
   perform(async () => {
     await api('/api/session', 'POST', { password: new FormData(loginForm).get('password') });
     loginForm.reset();
-    statusEl.textContent = 'Signed in.';
+    statusEl.textContent = 'Signed in. Starting feed sync...';
     await refreshSession();
+    void runCollector();
   });
 });
 document.getElementById('logout').addEventListener('click', () => perform(async () => {
@@ -126,6 +155,9 @@ editForm.addEventListener('submit', event => {
   });
 });
 document.getElementById('cancel-edit').addEventListener('click', () => dialog.close());
+if (runCollectorBtn) {
+  runCollectorBtn.addEventListener('click', () => runCollector());
+}
 document.getElementById('archive-past-btn').addEventListener('click', () => perform(async () => {
   const result = await api('/api/events/archive-past', 'POST', {});
   statusEl.textContent = `${result.archived} events archived.`;
