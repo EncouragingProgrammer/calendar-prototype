@@ -13,17 +13,37 @@ const server = createApp({ adminPassword: 'browser-test-password', sessionSecret
 await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+
 try {
   const page = await browser.newPage();
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto(base + '/submit.html');
+  page.on('pageerror', error => errors.push(`pageerror: ${error.message}`));
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()} (${msg.location()?.url || 'unknown'})`);
+  });
+
+  const todayDate = new Date().toISOString().slice(0, 10);
+  const startTime = `${todayDate}T18:00`;
+
+  // 1. Submit event and verify duplicate warning UX on submit.html
+  await page.goto(`${base}/submit.html`);
   await page.locator('[name=title]').fill('Browser test community event');
-  await page.locator('[name=start_time]').fill(new Date().toISOString().slice(0, 10) + 'T18:00');
-  await page.locator('[name=location]').fill('Estevan');
+  await page.locator('[name=start_time]').fill(startTime);
+  await page.locator('[name=municipality]').selectOption('Estevan');
+  await page.locator('[name=attendance_mode]').selectOption('offline');
+  await page.locator('[name=location]').fill('Affinity Place');
   await page.locator('[type=submit]').click();
   await page.getByText('Event submitted! It is now waiting in the review queue.').waitFor();
-  await page.goto(base + '/review.html');
+
+  await page.locator('[name=title]').fill('Browser test community event');
+  await page.locator('[name=start_time]').fill(startTime);
+  await page.locator('[name=municipality]').selectOption('Estevan');
+  await page.locator('[name=title]').blur();
+  await page.locator('#duplicate-warning').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#duplicate-warning').textContent(), /Browser test community event/);
+
+  // 2. Review, edit, and approve via admin dashboard
+  await page.goto(`${base}/review.html`);
   await page.locator('[name=password]').fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Browser test community event' }).waitFor();
@@ -35,16 +55,52 @@ try {
   await page.getByText('No events in this view.').waitFor();
   await page.getByRole('button', { name: 'Live Approved' }).click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
+
+  // 3. Desktop public calendar: Agenda default, WCAG badges, unique IDs, switcher & URL sync
   await page.goto(base);
-  await page.locator('.fc-event-title').filter({ hasText: 'Edited browser event' }).click();
+  assert.equal(await page.locator('#view-agenda').getAttribute('aria-pressed'), 'true');
+  const agendaLink = page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first();
+  await agendaLink.waitFor({ state: 'visible' });
+
+  const hasUniqueIdsDesktop = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
+    return new Set(ids).size === ids.length;
+  });
+  assert.equal(hasUniqueIdsDesktop, true, 'Duplicate DOM IDs found in desktop view');
+
+  const badgeIconCount = await page.locator('#agenda-view .cat-badge svg[aria-hidden="true"]').count();
+  assert.ok(badgeIconCount >= 1, 'Expected accessible category badge with aria-hidden SVG icon');
+
+  await page.locator('#view-month').click();
+  await page.waitForFunction(() => window.location.search.includes('view=month'));
+  await page.locator('#calendar .fc-event-title').filter({ hasText: 'Edited browser event' }).waitFor();
+
+  await page.locator('#view-week').click();
+  await page.waitForFunction(() => window.location.search.includes('view=week'));
+
+  await page.locator('#view-agenda').click();
+  await page.locator('#town').selectOption('Estevan');
+  await page.waitForFunction(() => window.location.search.includes('town=Estevan'));
+  assert.match(await page.locator('#ics-subscribe-link').getAttribute('href'), /town=Estevan/);
+
+  // 4. Event detail navigation
+  await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
   assert.match(await page.getByRole('link', { name: 'Share on Facebook' }).getAttribute('href'), /sharer.php\?u=/);
+
+  // 5. Mobile viewport check (390x844): Agenda default, unique IDs, zero horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base);
-  await page.locator('.fc-list-event-title').filter({ hasText: 'Edited browser event' }).waitFor();
+  await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().waitFor({ state: 'visible' });
+  const hasUniqueIdsMobile = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
+    return new Set(ids).size === ids.length;
+  });
+  assert.equal(hasUniqueIdsMobile, true, 'Duplicate DOM IDs found in mobile view');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
   assert.deepEqual(errors, []);
-  console.log('Browser workflow passed: submit, login, edit, approve, desktop calendar, detail and mobile list.');
+  console.log('Browser workflow passed: submit + dup check, login, edit, approve, Agenda/Month/Week switcher, town filter, detail and mobile layout.');
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

@@ -1,67 +1,442 @@
-/* ---------- Colour themes ----------
-   Default colours first, then each season overrides only what changes.
-   theme.js picks the season and sets <html data-season="...">          */
+/* ---------- Colour themes (WCAG 2.2 AA clean-room palette) ----------
+   Default colours first, then seasonal overrides. All foreground/background
+   pairings keep >= 4.5:1 contrast for body, badge, and link text.         */
 :root {
-  --header-bg: #1f6f8b;
+  --header-bg: #134e63;
   --header-text: #ffffff;
-  --bg: #f7f7f5;
+  --bg: #f6f7f5;
   --card: #ffffff;
-  --text: #222222;
-  --muted: #666666;
-  --link: #1f6f8b;
-  --today: #eef6f8;
-  --event-bg: #1f6f8b;
+  --surface-subtle: #eef2f3;
+  --border: #cbd5e1;
+  --text: #1a202c;
+  --muted: #475569;
+  --link: #0f4c63;
+  --today: #e6f2f6;
+  --event-bg: #0f4c63;
   --event-text: #ffffff;
-  /* one colour per category */
-  --cat-arts: #6a4c93;
-  --cat-community: #1f6f8b;
-  --cat-family: #2e7d32;
-  --cat-sports: #c62828;
-  --cat-other: #555555;
+
+  /* Solid category tokens (>= 6.5:1 with #ffffff) */
+  --cat-arts: #5b21b6;
+  --cat-community: #0f5f73;
+  --cat-family: #1e6b34;
+  --cat-sports: #9f1239;
+  --cat-other: #334155;
+
+  /* High-contrast tinted category chip/badge tokens */
+  --cat-arts-bg: #f3e8ff;
+  --cat-arts-border: #c084fc;
+  --cat-arts-ink: #4c1d95;
+
+  --cat-community-bg: #e0f2fe;
+  --cat-community-border: #7dd3fc;
+  --cat-community-ink: #0c4a6e;
+
+  --cat-family-bg: #dcfce7;
+  --cat-family-border: #86efac;
+  --cat-family-ink: #14532d;
+
+  --cat-sports-bg: #ffe4e6;
+  --cat-sports-border: #fda4af;
+  --cat-sports-ink: #881337;
+
+  --cat-other-bg: #f1f5f9;
+  --cat-other-border: #cbd5e1;
+  --cat-other-ink: #1e293b;
 }
 
-/* November / Autumn Harvest: Modern, inclusive, high-contrast palette */
+/* Autumn Harvest season theme (WCAG AA compliant) */
 :root[data-season="fall"] {
-  --header-bg: #1e293b;      /* deep slate indigo */
-  --header-text: #f8fafc;    /* crisp alabaster white */
-  --bg: #f5f3ef;             /* soft warm stone */
-  --card: #ffffff;           /* clean card surface */
-  --text: #1e293b;           /* deep slate ink */
-  --muted: #64748b;          /* balanced neutral slate */
-  --link: #b45309;           /* warm harvest amber */
-  --today: #fef3c7;          /* soft golden glow for today */
-  --event-bg: #c2592a;       /* rich terracotta */
+  --header-bg: #1e293b;
+  --header-text: #f8fafc;
+  --bg: #f5f3ef;
+  --card: #ffffff;
+  --surface-subtle: #efeae2;
+  --border: #cbd5e1;
+  --text: #1e293b;
+  --muted: #475569;
+  --link: #9a3412;
+  --today: #fef3c7;
+  --event-bg: #9a3412;
   --event-text: #ffffff;
-  --cat-arts: #6d28d9;       /* vibrant plum violet */
-  --cat-community: #0f766e;  /* deep prairie teal */
-  --cat-family: #2e7d32;     /* evergreen sage */
-  --cat-sports: #c2592a;     /* warm terracotta */
-  --cat-other: #475569;      /* modern charcoal slate */
+  --cat-arts: #5b21b6;
+  --cat-community: #0f5f73;
+  --cat-family: #1e6b34;
+  --cat-sports: #9a3412;
+  --cat-other: #334155;
 }
 
-
-/* ---------- Page layout ---------- */
+/* ---------- Base layout & accessibility ---------- */
 * { box-sizing: border-box; }
-body { margin: 0; font-family: system-ui, sans-serif; font-size: 17px; background: var(--bg); color: var(--text); }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+}
 a { color: var(--link); }
-header { background: var(--header-bg); color: var(--header-text); padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
-header h1 { margin: 0; font-size: 1.5rem; }
-header a { color: var(--header-text); margin-left: 16px; }
-main { max-width: 1100px; margin: 20px auto; padding: 0 16px; }
-.filters { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
-.filters input, .filters select { font-size: 1rem; padding: 4px 6px; }
-.card { background: var(--card); border-radius: 8px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
-.meta { color: var(--muted); font-size: .95rem; }
-button { padding: 6px 14px; border: 0; border-radius: 4px; cursor: pointer; margin-right: 8px; font-size: 1rem; }
-.approve { background: var(--cat-family); color: white; }
-.reject { background: var(--cat-sports); color: white; }
+[hidden] { display: none !important; }
 
-/* ---------- Calendar (FullCalendar) ---------- */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--header-bg);
+  color: var(--header-text);
+  padding: 12px 16px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 0 0 6px 0;
+}
+.skip-link:focus {
+  left: 8px;
+  top: 8px;
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+
+header {
+  background: var(--header-bg);
+  color: var(--header-text);
+  padding: 12px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.header-brand { display: flex; flex-direction: column; gap: 2px; }
+header h1 { margin: 0; font-size: 1.35rem; line-height: 1.2; }
+.header-subtitle { margin: 0; font-size: 0.85rem; opacity: 0.92; }
+header nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+header a {
+  color: var(--header-text);
+  text-decoration: none;
+  font-weight: 600;
+  padding: 10px 12px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+header a:hover { background: rgba(255, 255, 255, 0.12); }
+header a:focus-visible { outline: 3px solid #ffffff; outline-offset: 2px; }
+
+main {
+  max-width: 1100px;
+  margin: 16px auto 32px;
+  padding: 0 12px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+.meta { color: var(--muted); font-size: 0.95rem; }
+
+button {
+  padding: 8px 14px;
+  min-height: 44px;
+  min-width: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+button[aria-pressed="true"] {
+  background: var(--header-bg);
+  color: var(--header-text);
+  border-color: var(--header-bg);
+}
+.approve { background: var(--cat-family); color: #ffffff; border-color: var(--cat-family); }
+.reject { background: var(--cat-sports); color: #ffffff; border-color: var(--cat-sports); }
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--link);
+  background: var(--card);
+  color: var(--link);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn-secondary:hover { background: var(--today); }
+
+/* ---------- Filter & View Controls (mobile-first) ---------- */
+.controls-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.filter-inputs {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.filter-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.filter-field input,
+.filter-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+}
+
+.view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.view-switcher {
+  display: inline-flex;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-subtle);
+}
+.view-btn {
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 14px;
+}
+.view-btn:last-child { border-right: 0; }
+.view-btn[aria-pressed="true"] {
+  background: var(--header-bg);
+  color: var(--header-text);
+}
+
+/* ---------- Accessible Category Chips ---------- */
+.category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  border: 1.5px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+}
+.cat-chip.cat-arts { background: var(--cat-arts-bg); border-color: var(--cat-arts-border); color: var(--cat-arts-ink); }
+.cat-chip.cat-community { background: var(--cat-community-bg); border-color: var(--cat-community-border); color: var(--cat-community-ink); }
+.cat-chip.cat-family { background: var(--cat-family-bg); border-color: var(--cat-family-border); color: var(--cat-family-ink); }
+.cat-chip.cat-sports { background: var(--cat-sports-bg); border-color: var(--cat-sports-border); color: var(--cat-sports-ink); }
+.cat-chip.cat-other { background: var(--cat-other-bg); border-color: var(--cat-other-border); color: var(--cat-other-ink); }
+
+.cat-chip.cat-all[aria-pressed="true"] { background: var(--header-bg); border-color: var(--header-bg); color: var(--header-text); }
+.cat-chip.cat-arts[aria-pressed="true"] { background: var(--cat-arts); border-color: var(--cat-arts); color: #ffffff; }
+.cat-chip.cat-community[aria-pressed="true"] { background: var(--cat-community); border-color: var(--cat-community); color: #ffffff; }
+.cat-chip.cat-family[aria-pressed="true"] { background: var(--cat-family); border-color: var(--cat-family); color: #ffffff; }
+.cat-chip.cat-sports[aria-pressed="true"] { background: var(--cat-sports); border-color: var(--cat-sports); color: #ffffff; }
+.cat-chip.cat-other[aria-pressed="true"] { background: var(--cat-other); border-color: var(--cat-other); color: #ffffff; }
+
+.status-line {
+  margin: 0 0 12px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* ---------- Day-Grouped Agenda View ---------- */
+.agenda-view {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.agenda-day-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-left: 4px solid var(--header-bg);
+  border-radius: 6px;
+}
+.agenda-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.event-card {
+  margin-bottom: 0;
+  border-left: 5px solid var(--cat-other);
+}
+.event-card.cat-accent-arts { border-left-color: var(--cat-arts); }
+.event-card.cat-accent-community { border-left-color: var(--cat-community); }
+.event-card.cat-accent-family { border-left-color: var(--cat-family); }
+.event-card.cat-accent-sports { border-left-color: var(--cat-sports); }
+.event-card.cat-accent-other { border-left-color: var(--cat-other); }
+
+.event-time {
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.event-title {
+  margin: 0 0 8px;
+  font-size: 1.15rem;
+  line-height: 1.3;
+}
+.event-title a {
+  text-decoration: none;
+  color: var(--link);
+}
+.event-title a:hover { text-decoration: underline; }
+.event-title.is-cancelled a {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.cat-badge,
+.place-pill,
+.status-badge,
+.recurrence-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.cat-badge.cat-arts { background: var(--cat-arts-bg); color: var(--cat-arts-ink); border: 1px solid var(--cat-arts-border); }
+.cat-badge.cat-community { background: var(--cat-community-bg); color: var(--cat-community-ink); border: 1px solid var(--cat-community-border); }
+.cat-badge.cat-family { background: var(--cat-family-bg); color: var(--cat-family-ink); border: 1px solid var(--cat-family-border); }
+.cat-badge.cat-sports { background: var(--cat-sports-bg); color: var(--cat-sports-ink); border: 1px solid var(--cat-sports-border); }
+.cat-badge.cat-other { background: var(--cat-other-bg); color: var(--cat-other-ink); border: 1px solid var(--cat-other-border); }
+
+.place-pill {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.recurrence-badge {
+  background: var(--today);
+  color: var(--link);
+  border: 1px solid var(--border);
+}
+.status-badge.status-cancelled {
+  background: #ffe4e6;
+  color: #881337;
+  border: 1px solid #fda4af;
+}
+.status-badge.status-postponed {
+  background: #fef3c7;
+  color: #78350f;
+  border: 1px solid #fcd34d;
+}
+.status-badge.status-rescheduled {
+  background: #e0f2fe;
+  color: #0c4a6e;
+  border: 1px solid #7dd3fc;
+}
+
+.event-summary {
+  margin: 10px 0 0;
+  font-size: 0.94rem;
+  color: var(--muted);
+}
+.empty-state {
+  text-align: center;
+  padding: 24px 16px;
+}
+
+/* ---------- Duplicate Warning Banner (submit.html) ---------- */
+.duplicate-warning {
+  margin: 0 0 1.25rem;
+  padding: 1rem 1.15rem;
+  border-radius: 8px;
+  background: #fef3c7;
+  border: 2px solid #b45309;
+  color: #451a03;
+}
+.duplicate-warning h3 { margin: 0 0 0.35rem; font-size: 1.05rem; }
+.duplicate-warning .meta { color: #451a03; margin: 0 0 0.65rem; }
+.duplicate-warning ul { margin: 0 0 0.75rem; padding-left: 1.2rem; }
+.duplicate-warning li { margin-bottom: 0.35rem; }
+.duplicate-warning a { color: #78350f; font-weight: 700; }
+.duplicate-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+/* ---------- Calendar (FullCalendar Month / Week) ---------- */
 #calendar {
   background: var(--card);
   padding: 12px;
-  border-radius: 8px;
-  /* FullCalendar reads these variables for its own colours */
+  border-radius: 10px;
+  border: 1px solid var(--border);
   --fc-button-bg-color: var(--header-bg);
   --fc-button-border-color: var(--header-bg);
   --fc-button-hover-bg-color: var(--link);
@@ -74,52 +449,63 @@ button { padding: 6px 14px; border: 0; border-radius: 4px; cursor: pointer; marg
   --fc-event-text-color: var(--event-text);
   --fc-page-bg-color: var(--card);
 }
-
-/* Bigger, wrapping event text so long titles stay inside their day box */
+.fc .fc-button { min-height: 44px; min-width: 44px; }
 .fc .fc-daygrid-event {
   white-space: normal;
-  font-size: .95rem;
+  font-size: 0.9rem;
   line-height: 1.25;
   padding: 3px 5px;
   margin: 2px 4px;
   border-radius: 4px;
 }
-/* Stack the time above the title so neither gets cut off */
 .fc .fc-daygrid-event .fc-event-main-frame { flex-direction: column; }
-.fc .fc-event-time { font-weight: 600; font-size: .85rem; overflow: visible; }
+.fc .fc-event-time { font-weight: 600; font-size: 0.82rem; overflow: visible; }
 .fc .fc-event-title { white-space: normal; overflow-wrap: break-word; }
-.fc .fc-daygrid-day-number { font-size: 1rem; }
-.fc .fc-list-event-title { font-size: 1rem; }
+.fc-event-cancelled .fc-event-title { text-decoration: line-through; opacity: 0.9; }
 
-/* Category colours for the month grid. calendar.js adds the class e.g. "cat-arts" */
-.fc-daygrid-event.cat-arts      { background: var(--cat-arts);      border-color: var(--cat-arts); }
-.fc-daygrid-event.cat-community { background: var(--cat-community); border-color: var(--cat-community); }
-.fc-daygrid-event.cat-family    { background: var(--cat-family);    border-color: var(--cat-family); }
-.fc-daygrid-event.cat-sports    { background: var(--cat-sports);    border-color: var(--cat-sports); }
-.fc-daygrid-event.cat-other     { background: var(--cat-other);     border-color: var(--cat-other); }
-/* List view shows a dot instead of a block, so colour the dot */
-.fc-list-event.cat-arts .fc-list-event-dot      { border-color: var(--cat-arts); }
+.fc-daygrid-event.cat-arts, .fc-timegrid-event.cat-arts { background: var(--cat-arts); border-color: var(--cat-arts); }
+.fc-daygrid-event.cat-community, .fc-timegrid-event.cat-community { background: var(--cat-community); border-color: var(--cat-community); }
+.fc-daygrid-event.cat-family, .fc-timegrid-event.cat-family { background: var(--cat-family); border-color: var(--cat-family); }
+.fc-daygrid-event.cat-sports, .fc-timegrid-event.cat-sports { background: var(--cat-sports); border-color: var(--cat-sports); }
+.fc-daygrid-event.cat-other, .fc-timegrid-event.cat-other { background: var(--cat-other); border-color: var(--cat-other); }
+
+.fc-list-event.cat-arts .fc-list-event-dot { border-color: var(--cat-arts); }
 .fc-list-event.cat-community .fc-list-event-dot { border-color: var(--cat-community); }
-.fc-list-event.cat-family .fc-list-event-dot    { border-color: var(--cat-family); }
-.fc-list-event.cat-sports .fc-list-event-dot    { border-color: var(--cat-sports); }
-.fc-list-event.cat-other .fc-list-event-dot     { border-color: var(--cat-other); }
+.fc-list-event.cat-family .fc-list-event-dot { border-color: var(--cat-family); }
+.fc-list-event.cat-sports .fc-list-event-dot { border-color: var(--cat-sports); }
+.fc-list-event.cat-other .fc-list-event-dot { border-color: var(--cat-other); }
 .fc-list-event:hover td { background: var(--today); }
 
-/* Phones: smaller toolbar so the buttons and month name fit */
-@media (max-width: 700px) {
-  .fc .fc-toolbar { flex-wrap: wrap; gap: 8px; }
-  .fc .fc-toolbar-title { font-size: 1.25rem; }
+/* ---------- Responsive breakpoints (mobile-first) ---------- */
+@media (min-width: 640px) {
+  main { padding: 0 16px; }
+  header { padding: 14px 20px; }
+  header h1 { font-size: 1.5rem; }
+  .filter-inputs { grid-template-columns: 1.4fr 1fr; }
 }
 
-[hidden] { display: none !important; }
-:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
-button[aria-pressed="true"] { background: var(--header-bg); color: var(--header-text); }
+@media (min-width: 768px) {
+  .controls-bar {
+    flex-direction: row;
+    align-items: end;
+    justify-content: space-between;
+  }
+  .filter-inputs { flex: 1; }
+}
+
+@media (max-width: 639px) {
+  .fc .fc-toolbar { flex-wrap: wrap; gap: 8px; }
+  .fc .fc-toolbar-title { font-size: 1.15rem; }
+  .view-actions { justify-content: flex-start; }
+}
+
+/* ---------- Admin / review & modal styles ---------- */
 #edit-dialog { width: min(95vw, 650px); max-height: 90vh; overflow: auto; border: 1px solid var(--muted); border-radius: 10px; }
 #edit-form label { display: grid; gap: .35rem; margin-bottom: .8rem; }
-#edit-form input, #edit-form textarea, #edit-form select { width: 100%; padding: .6rem; font: inherit; }
+#edit-form input, #edit-form textarea, #edit-form select { width: 100%; padding: .6rem; font: inherit; min-height: 44px; }
 #login-form { display: flex; align-items: end; flex-wrap: wrap; gap: 1rem; }
 #login-form label { display: grid; gap: .5rem; }
-#login-form input { padding: .6rem; font: inherit; }
+#login-form input { padding: .6rem; font: inherit; min-height: 44px; }
 #admin-status { position: relative; z-index: 1; }
 #imports { overflow-wrap: anywhere; overflow-x: auto; }
 #imports table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }

@@ -269,6 +269,68 @@ test('POST /api/ingest requires X-Ingest-Key, records filtered events, and runs 
   assert.match(denylistCheck, /blocked-ok/);
 });
 
+test('GET /api/events supports from, to, expand=true, and town=Online filtering', async () => {
+  const expandedRes = await request('/api/events?expand=true&from=2027-01-01&to=2027-02-01&town=Weyburn');
+  assert.equal(expandedRes.status, 200);
+  const expanded = await expandedRes.json();
+  assert.equal(expanded.length, 3);
+  assert.deepEqual(
+    expanded.map(e => e.occurrence_start),
+    ['2027-01-12T19:00', '2027-01-19T19:00', '2027-01-26T19:00'],
+  );
+  assert.equal(expanded[0].occurrence_end, '2027-01-12T21:00');
+  assert.equal(expanded[0].municipality, 'Weyburn');
+  assert.match(expanded[0].recurrence_summary, /week/i);
+
+  const onlineRes = await request('/api/events?town=Online');
+  assert.equal(onlineRes.status, 200);
+  const onlineEvents = await onlineRes.json();
+  assert.ok(onlineEvents.length >= 1);
+  assert.ok(onlineEvents.every(e => e.attendance_mode === 'online' || e.attendance_mode === 'mixed'));
+
+  const badFrom = await request('/api/events?from=not-a-date');
+  assert.equal(badFrom.status, 400);
+  const reversedRange = await request('/api/events?from=2027-02-01&to=2027-01-01');
+  assert.equal(reversedRange.status, 400);
+});
+
+test('POST /api/events/check-duplicate returns non-destructive matches without leaking private fields', async () => {
+  const exactRes = await request('/api/events/check-duplicate', 'POST', {
+    title: 'Estevan Prairie Harvest Makers Weekend',
+    start_time: '2027-01-15T10:00',
+    municipality: 'Estevan',
+    location: 'Affinity Place',
+  });
+  assert.equal(exactRes.status, 200);
+  const exactBody = await exactRes.json();
+  assert.ok(exactBody.duplicates.length >= 1);
+  assert.equal(exactBody.duplicates[0].title, 'Estevan Prairie Harvest Makers Weekend');
+  assert.equal(exactBody.duplicates[0].status, 'approved');
+  assert.equal(exactBody.duplicates[0].review_notes, undefined);
+  assert.equal(exactBody.duplicates[0].filter_reason, undefined);
+
+  const sameDayRes = await request('/api/events/check-duplicate', 'POST', {
+    title: 'Estevan Prairie Harvest Makers Weekend',
+    start_time: '2027-01-15T14:30',
+    municipality: 'Estevan',
+    location: 'Different Room',
+  });
+  assert.equal(sameDayRes.status, 200);
+  assert.ok((await sameDayRes.json()).duplicates.length >= 1);
+
+  const uniqueRes = await request('/api/events/check-duplicate', 'POST', {
+    title: 'Completely Unique Autumn Potluck',
+    start_time: '2027-09-12T17:00',
+    municipality: 'Macoun',
+  });
+  assert.equal(uniqueRes.status, 200);
+  assert.deepEqual(await uniqueRes.json(), { duplicates: [] });
+
+  const incompleteRes = await request('/api/events/check-duplicate', 'POST', { title: 'Partial Input' });
+  assert.equal(incompleteRes.status, 200);
+  assert.deepEqual(await incompleteRes.json(), { duplicates: [] });
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

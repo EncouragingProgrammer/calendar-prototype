@@ -13,6 +13,12 @@ function fromWallUtcDate(date) {
   return date.toISOString().slice(0, 16);
 }
 
+export function addDaysLocalIso(localIso, days) {
+  const base = toWallUtcDate(localIso);
+  if (!base) return null;
+  return fromWallUtcDate(new Date(base.getTime() + days * 86400000));
+}
+
 export function normalizeRRuleString(ruleString) {
   if (!ruleString) return null;
   const trimmed = String(ruleString).trim().replace(/^RRULE:/i, '');
@@ -45,16 +51,27 @@ export function describeRRule(ruleString) {
 
 export function expandEventOccurrences(event, rangeStartIso, rangeEndIso, maxOccurrences = 100) {
   if (!event.rrule) {
-    return [{ ...event, occurrence_start: event.start_time, occurrence_end: event.end_time || null }];
+    return [{
+      ...event,
+      occurrence_start: event.start_time,
+      occurrence_end: event.end_time || null,
+      recurrence_summary: null,
+    }];
   }
   const dtstart = toWallUtcDate(event.start_time);
   const rangeStart = toWallUtcDate(rangeStartIso || event.start_time);
   const rangeEnd = toWallUtcDate(rangeEndIso || '2099-12-31T23:59');
   if (!dtstart || !rangeStart || !rangeEnd) {
-    return [{ ...event, occurrence_start: event.start_time, occurrence_end: event.end_time || null }];
+    return [{
+      ...event,
+      occurrence_start: event.start_time,
+      occurrence_end: event.end_time || null,
+      recurrence_summary: describeRRule(event.rrule),
+    }];
   }
   const dtend = event.end_time ? toWallUtcDate(event.end_time) : null;
   const durationMs = dtend && dtend.getTime() >= dtstart.getTime() ? dtend.getTime() - dtstart.getTime() : 0;
+  const summary = describeRRule(event.rrule);
   try {
     const parsed = RRule.parseString(normalizeRRuleString(event.rrule));
     const rule = new RRule({ ...parsed, dtstart });
@@ -63,9 +80,14 @@ export function expandEventOccurrences(event, rangeStartIso, rangeEndIso, maxOcc
       ...event,
       occurrence_start: fromWallUtcDate(date),
       occurrence_end: dtend ? fromWallUtcDate(new Date(date.getTime() + durationMs)) : null,
-      recurrence_summary: describeRRule(event.rrule),
+      recurrence_summary: summary,
     }));
   } catch {
-    return [{ ...event, occurrence_start: event.start_time, occurrence_end: event.end_time || null }];
+    return [{
+      ...event,
+      occurrence_start: event.start_time,
+      occurrence_end: event.end_time || null,
+      recurrence_summary: summary,
+    }];
   }
 }

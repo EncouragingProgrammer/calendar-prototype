@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import * as repository from '../repositories/eventRepository.js';
-import { validateEvent, invalid, text } from './validation.js';
+import {
+  validateEvent,
+  invalid,
+  text,
+  localDate,
+  normalizeMunicipality,
+  canonicalToken,
+  computeDedupFingerprint,
+} from './validation.js';
 import { storePhoto } from './images.js';
 import { keepEvent as ingestionKeepEvent } from './ingestion.js';
+import { expandEventOccurrences, addDaysLocalIso } from './recurrence.js';
 
 const statuses = ['pending', 'approved', 'rejected', 'archived', 'filtered'];
 
@@ -27,11 +36,71 @@ function requireEvent(id) {
   return event;
 }
 
+function parseRangeBound(raw, name, isEnd) {
+  if (raw == null || raw === '') return null;
+  if (typeof raw !== 'string') throw invalid(`${name} must be a valid ISO date or date-time`);
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return localDate(`${trimmed}T${isEnd ? '23:59' : '00:00'}`, name, true);
+  }
+  const isoMatch = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?$/.exec(trimmed);
+  if (isoMatch) {
+    return localDate(isoMatch[1], name, true);
+  }
+  throw invalid(`${name} must be a valid ISO date or date-time`);
+}
+
 export function listEvents(filters, isReviewer) {
   checkStatus(filters.status);
   if (filters.status !== 'approved') requireReviewer(isReviewer);
-  const events = repository.listEvents(filters);
-  return isReviewer ? events : events.map(publicEvent);
+  const from = parseRangeBound(filters.from, 'from', false);
+  const to = parseRangeBound(filters.to, 'to', true);
+  if (from && to && to < from) throw invalid('to must be on or after from');
+  const expand = filters.expand === true || filters.expand === 'true';
+
+  const rows = repository.listEvents({
+    status: filters.status,
+    q: filters.q || '',
+    category: filters.category || '',
+    town: filters.town || '',
+  });
+  const baseEvents = isReviewer ? rows : rows.map(publicEvent);
+
+  if (expand) {
+    const expanded = [];
+    for (const event of baseEvents) {
+      if (event.rrule) {
+        const rangeStart = from || event.start_time;
+        const rangeEnd = to || addDaysLocalIso(rangeStart, 365);
+        expanded.push(...expandEventOccurrences(event, rangeStart, rangeEnd, 100));
+      } else {
+        const evEnd = event.end_time || event.start_time;
+        if (from && evEnd < from) continue;
+        if (to && event.start_time > to) continue;
+        expanded.push({
+          ...event,
+          occurrence_start: event.start_time,
+          occurrence_end: event.end_time || null,
+          recurrence_summary: null,
+        });
+      }
+    }
+    expanded.sort((a, b) =>
+      (a.occurrence_start || a.start_time).localeCompare(b.occurrence_start || b.start_time) || a.id - b.id,
+    );
+    return expanded;
+  }
+
+  if (from || to) {
+    return baseEvents.filter(event => {
+      if (event.rrule) return !to || event.start_time <= to;
+      const evEnd = event.end_time || event.start_time;
+      return (!from || evEnd >= from) && (!to || event.start_time <= to);
+    });
+  }
+
+  return baseEvents;
 }
 
 export function getEvent(id, isReviewer) {
@@ -73,14 +142,49 @@ export function archivePastEvents() {
   });
 }
 
+function toDuplicateSummary(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    start_time: row.start_time,
+    end_time: row.end_time ?? null,
+    location: row.location ?? null,
+    municipality: row.municipality ?? null,
+    province_code: row.province_code ?? 'SK',
+    attendance_mode: row.attendance_mode ?? 'offline',
+    status: row.status,
+    event_status: row.event_status ?? 'scheduled',
+  };
+}
+
 export function findPotentialDuplicates(candidate) {
-  const validated = validateEvent({
-    title: candidate.title,
-    start_time: candidate.start_time,
-    municipality: candidate.municipality,
-    location: candidate.location,
-  });
-  return repository.findByDedupFingerprint(validated.dedup_fingerprint);
+  const title = text(candidate?.title, 'title', 300);
+  const rawStart = text(candidate?.start_time, 'start_time', 25);
+  if (!title || !rawStart) return [];
+
+  const start_time = localDate(rawStart, 'start_time', false);
+  const location = text(candidate?.location, 'location', 300);
+  const address = text(candidate?.address, 'address', 300);
+  const municipality = normalizeMunicipality(candidate?.municipality, location, address);
+  const fingerprint = computeDedupFingerprint({ title, municipality, location, start_time });
+
+  const canonTitle = canonicalToken(title);
+  const byId = new Map();
+
+  for (const row of repository.findByDedupFingerprint(fingerprint)) {
+    byId.set(row.id, toDuplicateSummary(row));
+  }
+
+  for (const row of repository.findByLocalDate(start_time.slice(0, 10))) {
+    if (byId.has(row.id)) continue;
+    if (canonicalToken(row.title) !== canonTitle) continue;
+    if (municipality && row.municipality && row.municipality.toLowerCase() !== municipality.toLowerCase()) {
+      continue;
+    }
+    byId.set(row.id, toDuplicateSummary(row));
+  }
+
+  return [...byId.values()];
 }
 
 export function getImports() {

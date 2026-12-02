@@ -14,11 +14,18 @@ export function getEvent(id) {
 
 export function listEvents({ status, q = '', category = '', town = '' }) {
   const like = `%${q}%`;
+  const normalizedTown = String(town || '').trim();
+  const isOnlineFilter = normalizedTown.toLowerCase() === 'online' ? 1 : 0;
   return db.prepare(`SELECT * FROM events WHERE status = ?
     AND (? = '' OR title LIKE ? OR COALESCE(description, '') LIKE ? OR COALESCE(location, '') LIKE ? OR COALESCE(municipality, '') LIKE ?)
     AND (? = '' OR category = ?)
-    AND (? = '' OR LOWER(COALESCE(municipality, '')) = LOWER(?))
-    ORDER BY start_time, id`).all(status, q, like, like, like, like, category, category, town, town);
+    AND (? = '' OR (? = 1 AND (attendance_mode IN ('online', 'mixed') OR LOWER(COALESCE(municipality, '')) = 'online')) OR (? = 0 AND LOWER(COALESCE(municipality, '')) = LOWER(?)))
+    ORDER BY start_time, id`).all(
+    status,
+    q, like, like, like, like,
+    category, category,
+    normalizedTown, isOnlineFilter, isOnlineFilter, normalizedTown,
+  );
 }
 
 export function createEvent(event, source, initialStatus = 'pending', filterReason = null) {
@@ -82,13 +89,20 @@ export function reviewEvent(id, status, notes, reviewedAt) {
 export function findByDedupFingerprint(fingerprint, excludeId = null) {
   if (!fingerprint) return [];
   if (excludeId != null) {
-    return db.prepare(`SELECT id, title, start_time, municipality, location, status
+    return db.prepare(`SELECT id, title, start_time, end_time, location, municipality, province_code, attendance_mode, status, event_status
       FROM events WHERE dedup_fingerprint = ? AND status IN ('approved','pending') AND id != ?
       ORDER BY id`).all(fingerprint, excludeId);
   }
-  return db.prepare(`SELECT id, title, start_time, municipality, location, status
+  return db.prepare(`SELECT id, title, start_time, end_time, location, municipality, province_code, attendance_mode, status, event_status
     FROM events WHERE dedup_fingerprint = ? AND status IN ('approved','pending')
     ORDER BY id`).all(fingerprint);
+}
+
+export function findByLocalDate(localDatePrefix) {
+  if (!localDatePrefix) return [];
+  return db.prepare(`SELECT id, title, start_time, end_time, location, municipality, province_code, attendance_mode, status, event_status, dedup_fingerprint
+    FROM events WHERE substr(start_time, 1, 10) = ? AND status IN ('approved', 'pending')
+    ORDER BY start_time, id`).all(localDatePrefix);
 }
 
 export function findByExternalUid(externalSourceId, externalUid) {

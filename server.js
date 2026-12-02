@@ -54,9 +54,11 @@ export function createApp({
   };
   const loginLimit = rateLimit({ windowMs: 15 * 60000, limit: 10, message: { error: 'Too many login attempts. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   const submissionLimit = rateLimit({ windowMs: 15 * 60000, limit: 20, message: { error: 'Too many submissions. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
+  const duplicateCheckLimit = rateLimit({ windowMs: 15 * 60000, limit: 60, message: { error: 'Too many duplicate checks. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   app.use('/api', createSessionRoutes({ adminPassword, loginLimit }));
-  app.use('/api', createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit }));
+  app.use('/api', createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit }));
   app.use('/uploads', express.static(uploadDirectory));
+  app.get('/favicon.ico', (req, res) => res.status(204).end());
   app.get('/vendor/fullcalendar.js', (req, res) => res.sendFile(fileURLToPath(new URL('./node_modules/fullcalendar/index.global.min.js', import.meta.url))));
   app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found' }));
