@@ -3,16 +3,29 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+.http_cache.json
+*.http_cache.json
+
 # JavaScript
 node_modules/
-# Local database (each person builds their own by running the scraper)
+
+# Local SQLite databases (built locally at runtime; never committed)
 *.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite3-wal
+*.sqlite-shm
+*.sqlite3-shm
+
+# Runtime uploads and secrets
+uploads/
+.env
+
 # Editors and OS
 .vscode/
 .DS_Store
 Thumbs.db
 ~$*.docx
-uploads/
-.env
-*.db-wal
-*.db-shm

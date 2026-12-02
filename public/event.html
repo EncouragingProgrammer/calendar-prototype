@@ -8,24 +8,26 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to event details</a>
+
   <header>
-    <h1>Community Calendar</h1>
-    <nav>
+    <div class="header-brand">
+      <h1>Community Calendar</h1>
+      <p class="header-subtitle">Southeast Saskatchewan</p>
+    </div>
+    <nav aria-label="Primary">
       <a href="/">Calendar</a>
       <a href="/submit.html">Submit event</a>
     </nav>
   </header>
-  <main>
-     <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-bottom: 1rem;">
-      <a href="/?view=month" style="text-decoration: none;">
-        <button type="button" class="approve">Month View</button>
-      </a>
-      <a href="/?view=list" style="text-decoration: none;">
-        <button type="button" class="approve">List View</button>
-      </a>
+
+  <main id="main-content" tabindex="-1">
+    <div class="event-detail-nav">
+      <a class="btn-secondary" href="/?view=agenda">Agenda View</a>
+      <a class="btn-secondary" href="/?view=month">Month View</a>
     </div>
 
-    <article id="event" class="card">Loading...</article>
+    <article id="event" class="card" aria-live="polite">Loading...</article>
   </main>
   <script src="/js/event.js"></script>
 </body>

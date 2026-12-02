@@ -166,6 +166,26 @@ button[aria-pressed="true"] {
 .approve { background: var(--cat-family); color: #ffffff; border-color: var(--cat-family); }
 .reject { background: var(--cat-sports); color: #ffffff; border-color: var(--cat-sports); }
 
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--header-bg);
+  background: var(--header-bg);
+  color: var(--header-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn-primary:hover {
+  background: var(--link);
+  border-color: var(--link);
+}
 .btn-secondary {
   display: inline-flex;
   align-items: center;
@@ -412,7 +432,22 @@ button[aria-pressed="true"] {
 }
 .empty-state {
   text-align: center;
-  padding: 24px 16px;
+  padding: 28px 18px;
+}
+.empty-state h2 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
+}
+.empty-state p {
+  margin: 0 auto 16px;
+  max-width: 560px;
+  color: var(--muted);
+}
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
 }
 
 /* ---------- Duplicate Warning Banner (submit.html) ---------- */
@@ -430,6 +465,95 @@ button[aria-pressed="true"] {
 .duplicate-warning li { margin-bottom: 0.35rem; }
 .duplicate-warning a { color: #78350f; font-weight: 700; }
 .duplicate-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+/* ---------- Event Detail Page ---------- */
+.event-detail-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.event-detail-poster {
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+.event-detail-title {
+  margin: 0 0 10px;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+.event-detail-title.is-cancelled {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.event-detail-badges {
+  margin-bottom: 14px;
+}
+.event-detail-description {
+  margin: 16px 0;
+  white-space: pre-line;
+}
+.virtual-join-link {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.event-detail-contact {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 16px;
+}
+.event-detail-contact h3 {
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+}
+.event-detail-contact-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.contact-pill {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-weight: 600;
+  background: var(--surface-subtle);
+}
+.event-detail-source {
+  margin-top: 14px;
+}
+.event-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  margin-top: 18px;
+}
+.share-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.share-btn-facebook {
+  background: #145dbf;
+  color: #ffffff;
+}
+.share-btn-x {
+  background: #0f172a;
+  color: #ffffff;
+  border: 1px solid #334155;
+}
 
 /* ---------- Calendar (FullCalendar Month / Week) ---------- */
 #calendar {

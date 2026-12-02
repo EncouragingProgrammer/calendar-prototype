@@ -1,6 +1,7 @@
 # Development Log — Community Calendar Prototype (`js-playground`)
 
 ## Session 1 — Environment Setup & Cold Storage Schema
+
 - **Goal:** Configure local Node.js runtime and prepare database schema for historical archiving.
 - **Changes Made:**
   - Verified local Node.js environment, installed dependencies (`express`, `cheerio`), and tested offline scraping (`npm run scrape`).
@@ -9,6 +10,7 @@
   - Committed and pushed schema baseline to `js-playground` (`46a3ad0`).
 
 ## Session 2 — Optional Contact Fields, CRUD Endpoints & UUIDs
+
 - **Goal:** Expand event schema to match organizer scope notes, keep phone numbers optional, and prevent manual submission ID collisions.
 - **Changes Made:**
   - Expanded `data/schema.sql` with optional (`NULL`-allowed) fields: `address`, `contact_name`, `contact_phone`, `contact_email`, `photo_url`, and `attachments`.
@@ -17,6 +19,7 @@
   - Created `DEVLOG.md` to track architectural decisions and progress across sessions.
 
 ## Session 3 — Public/Admin Split, Image Uploader, Phone Formatting, Social Share & November Theme
+
 - **Goal:** Separate public-facing pages from the administrator dashboard, build a clean submission form with 4K camera-roll photo optimization, upgrade the event detail view, and modernize the November color theme.
 - **Changes Made:**
   - Separated public navigation (`Calendar`, `Submit event`) in `public/index.html` and `public/event.html` from the internal Admin Dashboard (`public/review.html`).

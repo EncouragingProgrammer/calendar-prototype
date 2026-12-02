@@ -1,113 +1,93 @@
-# Community Calendar — JavaScript
+# Southeast Saskatchewan Community Calendar
 
-Community calendar for the CSTTP project in Estevan, with public submissions,
-reviewer approval, local image storage, event search, and a reviewable scraper pipeline.
+A clean-room, accessible regional events platform serving **Estevan**, **Weyburn**, **Bienfait**, **Macoun**, and **Ocean Man First Nation**. Built as a **Node.js / Express + SQLite** modular monolith paired with a **zero-dependency Python stdlib feed collector**, the application unifies verified municipal feeds and community submissions behind a human moderation queue before publishing to a mobile-first agenda UI, RFC 5545 `.ics` feeds, and Schema.org `Event` JSON-LD pages.
 
-## Run locally
+## Architecture Overview
 
-Use Node.js 22.13 or newer and run these commands from this directory.
+```mermaid
+flowchart LR
+  Feeds["Authorized Municipal & Community Feeds (.ics / JSON-LD)"] --> Collector["python_scraper/ Collector (robots.txt + Rate Limit + ETag)"]
+  Submissions["Organizer Submissions (submit.html)"] --> ApiEvents["POST /api/events + Duplicate Check"]
+  Collector -->|"POST /api/ingest (X-Ingest-Key)"| Ingestion["Ingestion, Filtering & Dedup Fingerprint"]
+  ApiEvents --> Moderation["SQLite pending Queue (review.html)"]
+  Ingestion --> Moderation
+  Moderation -->|"Moderator Approval"| Published["Approved Regional Events (America/Regina)"]
+  Published --> AgendaUI["Mobile-First Agenda, Month & Week UI (WCAG 2.2 AA)"]
+  Published --> IcsFeed["GET /events.ics & /events/:id.ics (RFC 5545)"]
+  Published --> JsonLd["GET /event.html?id=... (SSR Schema.org JSON-LD)"]
+```
+
+## Production Capabilities
+
+- **Mobile-First Day-Grouped Agenda & Grid Switcher:** Launches directly into a sticky-header day-grouped agenda (`?view=agenda`) with a segmented `<button aria-pressed>` switcher for Month (`?view=month`) and Week (`?view=week`) views synced via `history.replaceState`.
+- **WCAG 2.2 AA Accessibility:** Zero duplicate DOM IDs, skip-to-content navigation, `>= 44x44px` interactive targets, visible `:focus-visible` outlines, and every category color paired with an inline `aria-hidden` SVG icon plus visible text label at `>= 4.5:1` contrast.
+- **RFC 5545 iCalendar Subscriptions:** Filterable `GET /events.ics` (`?town=` and `?category=`) and per-event `GET /events/:id.ics` downloads with `America/Regina` `VTIMEZONE` definitions, escaped text, `STATUS` mapping (`CONFIRMED`, `TENTATIVE`, `CANCELLED`), and master `RRULE` support.
+- **Server-Rendered Schema.org JSON-LD:** `GET /event.html?id=...` embeds validated `Schema.org/Event` structured data directly in `<head>` covering `EventScheduled`/`EventCancelled`/`EventPostponed`/`EventRescheduled`, `Place` (`PostalAddress` in `SK`), and `VirtualLocation`.
+- **Cookie-Free Edge Caching:** Public `GET` endpoints (`/events.ics`, `/events/:id.ics`, `/event.html`, anonymous `/api/events`, anonymous `/api/events/:id`) emit **zero `Set-Cookie` headers** and set `Cache-Control: public, max-age=30, s-maxage=120, stale-while-revalidate=600`.
+- **Moderation & Duplicate Detection:** Community submissions and ingested feed updates pass through an authenticated `pending` review dashboard (`/review.html`), supported by SHA-256 deduplication fingerprints and non-destructive duplicate warnings on `POST /api/events/check-duplicate`.
+
+## Ethical Collection & Attribution Governance
+
+- **Verified Sources Only:** Live data enters only from community organizers (`/submit.html`) or authorized open municipal, public library, recreation, and written-partner `.ics` / Schema.org JSON-LD feeds configured in `python_scraper/`.
+- **Strict Policy Controls:** `PoliteFetcher` validates `robots.txt` rules, sends a transparent collector `User-Agent`, enforces per-host rate limiting, caches `ETag`/`Last-Modified` validators, and maintains a hard policy denylist rejecting unauthorized scraping targets.
+- **Provenance & Moderation Gate:** Collected records retain `source_name`, `source_url`, `external_source_id`, `external_uid`, and `license_type`, and are held in `pending` (or `filtered` with `filter_reason`) until human approval.
+
+## 5-Minute Quick Start
+
+Prerequisites: **Node.js >= 22.13** and **Python 3.10+**.
 
 ```powershell
-npm ci
-npm run scrape
+# 1. Install Node.js dependencies
+npm install
+
+# 2. Configure local environment secrets
+Copy-Item .env.example .env
+# Edit .env to set strong ADMIN_PASSWORD, SESSION_SECRET, and INGEST_API_KEY values
+
+# 3. Start the web server (default http://127.0.0.1:3000)
 npm start
 ```
 
-Open http://localhost:3000 for the calendar. Submit an event at `/submit.html`.
-Open `/review.html` to sign in, edit, approve, reject, or archive events.
-The terminal prints a randomly generated local reviewer password on startup.
-It changes after a restart unless you set `ADMIN_PASSWORD` in `.env`.
-
-The default server listens on 127.0.0.1. All event entry times are Saskatchewan
-local time (America/Regina, UTC−06:00). The calendar library is served locally.
-The sample importer works offline and contains fixed dates from November 2026.
-Some sample events can therefore appear in a past month.
-
-Copy `.env.example` to `.env` to configure a stable password and session secret.
-Generate a session secret with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
-
-## What each part does
-
-| File | Responsibility |
-| --- | --- |
-| `server.js` | Initializes Express and middleware, mounts route modules, starts and stops the server |
-| `app.js` | Compatibility export of the application factory for existing callers |
-| `routes/eventRoutes.js` | Validates HTTP parameters, calls services, and sends responses |
-| `services/eventService.js` | Applies event visibility, review, archive and scraper filtering rules |
-| `repositories/eventRepository.js` | Contains event SQL and supplies event records |
-| `services/validation.js` | Checks field types, lengths, dates, categories and email |
-| `services/images.js` | Decodes photos, resizes and re-encodes JPEG files, returns their paths |
-| `services/ingestion.js` | Recognizes repeated imports and holds source changes for review |
-| `db.js` | Opens SQLite and upgrades old event tables transactionally |
-| `scraper/run.js` | Runs sources independently and records import results |
-| `public/` | Browser pages, forms, calendar, sharing and reviewer dashboard |
-| `test/` | HTTP/database regression tests and a real browser workflow |
-
-A submitted event travels from `public/js/submit.js` to `POST /api/events` in
-`routes/eventRoutes.js`. The event service calls validation, which checks the fields. The image service processes any photo,
-and the repository inserts a pending event. A signed-in reviewer approves it.
-Public API requests then include it in the calendar.
-
-## Verify changes
+Verify installation and end-to-end behavior in an isolated temporary test database:
 
 ```powershell
 npm test
 npm run test:browser
-npm audit
 ```
 
-Browser tests use installed Chrome. Set `BROWSER_CHANNEL=msedge` to use Edge.
-Tests create temporary databases and remove them when finished. They cover older
-database upgrades, public/private visibility, editing, approval, archiving,
-invalid submissions, image decoding, import updates and sign-out. Browser tests
-exercise public submission through publication and check the phone list view.
+To run the Python collector against a verified feed configuration file (zero external pip installs required):
 
-## Scraping
+```powershell
+python -m python_scraper.run --sources-config path\to\sources.json --dry-run
+python -m python_scraper.run --sources-config path\to\sources.json
+```
 
-`sample-news.js` reads a saved HTML sample. No live local source is configured yet.
-To integrate a real source, implement `NAME` and `scrape()` in a source module,
-then register it in `scraper/sources/index.js`. The existing template demonstrates
-HTML extraction. Choose a feed or page whose actual event structure you have inspected.
+## Directory Layout
 
-Return a stable `source_id` when the source supplies one. Otherwise the event's
-own source URL identifies it. Recurring occurrences need distinct stable IDs.
-A listing page URL shared by several events is unsuitable as their identity.
-Dates must be Saskatchewan local strings such as `2026-11-20T19:30`.
+```text
+calendar-prototype/
+├── data/               # SQLite schema definition (schema.sql, version 2)
+├── docs/               # Architecture and HTTP/Feed API documentation
+├── public/             # Clean-room static frontend (Agenda UI, submit, review, event detail)
+├── python_scraper/     # Zero-dependency Python 3 polite feed collector and normalizer
+├── repositories/       # Parameterized SQLite queries (events & sessions)
+├── routes/             # Express routers (feedRoutes, eventRoutes, sessionRoutes)
+├── scraper/            # Compatibility filter re-export and ingestion helpers
+├── scripts/            # Operational database backup utility & isolated dev tooling
+├── services/           # Validation, ingestion, recurrence, iCalendar, JSON-LD, images
+├── test/               # Node test suite, Playwright browser suite, and isolated fixtures
+├── app.js              # Express application factory export
+├── db.js               # SQLite initialization & transactional PRAGMA user_version migrations
+└── server.js           # HTTP server entrypoint, Helmet CSP, rate limiters, session gating
+```
 
-Running an unchanged import adds no duplicate. Changed source fields appear in
-Source changes on the reviewer dashboard. Accepting replaces the displayed
-fields. Keeping current details preserves editorial values and acknowledges the
-new source version. Published status stays unchanged. A disappearing source
-listing does not automatically delete or cancel an event.
+## Documentation
 
-Import history records additions, proposed updates, skipped entries and errors.
-A failing source does not stop subsequent sources. Use `npm run scrape` again
-after correcting a failure. The sample filters intentionally retain past events
-for learning and archive demonstrations.
+- [Architecture Guide](docs/ARCHITECTURE.md)
+- [HTTP & Feed API Reference](docs/API.md)
+- [Contributor Guidelines](CONTRIBUTING.md)
+- [Python Collector Guide](python_scraper/README.md)
 
-## Data and deployment
+## Team Credits
 
-SQLite uses WAL mode and a busy timeout. The first startup upgrades the historical
-event schema in one transaction and preserves IDs and event rows. Future schema
-changes should be added as another numbered migration in `db.js`.
-
-Run `npm run backup` before a database change. It creates a consistent SQLite
-backup using SQLite's backup API. Preserve `uploads/` alongside the database.
-To restore, stop the application and scraper, move the existing database and its
-WAL/SHM files aside together, place the backup at `DATABASE_PATH`, restore uploads,
-and restart. Keep the old files until you verify the restored event count.
-
-Reviewer sessions are stored in SQLite, expire after eight hours, and use HttpOnly,
-SameSite cookies. Public submissions and login attempts are rate limited. JSON
-write endpoints reject cross-origin browser requests. Public requests cannot read
-pending/rejected/archived events or editorial notes. Public account IDs are ignored.
-
-Production mode requires `ADMIN_PASSWORD`, `SESSION_SECRET`, and HTTPS for secure
-cookies. Hosting and reverse-proxy configuration need a deployment-specific review.
-The current reviewer model uses one shared reviewer password. Individual reviewer
-accounts, password recovery, live local source integration, recurring-event editing,
-notifications, and scheduled import execution remain future work.
-
-Existing historical Base64 images remain readable. New uploads are stored as files,
-and editing an old event reprocesses its image. Unreferenced image files are retained
-for now. Include image retention and cleanup when defining deployment operations.
+Developed by the **Southeast College Computer Systems Technology & Technician Program (CSTTP)** project team in Estevan, Saskatchewan, combining Node.js/Express application engineering with clean-room Python data collection.

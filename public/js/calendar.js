@@ -220,21 +220,49 @@ function renderAgenda(events) {
   agendaEl.replaceChildren();
 
   if (!events.length) {
-    statusEl.textContent = 'No upcoming events match your current filters.';
+    const hasFilters = Boolean(state.q.trim() || state.town || state.category);
     const empty = document.createElement('div');
     empty.className = 'card empty-state';
-    const msg = document.createElement('p');
-    msg.textContent = 'No events match your current search or filters.';
-    empty.appendChild(msg);
 
-    if (state.q.trim() || state.town || state.category) {
+    const heading = document.createElement('h2');
+    const msg = document.createElement('p');
+    const actions = document.createElement('div');
+    actions.className = 'empty-state-actions';
+
+    if (hasFilters) {
+      statusEl.textContent = 'No upcoming events match your current filters.';
+      heading.textContent = 'No matching events found';
+      msg.textContent = 'Try adjusting your search keywords, town, or category filter, or submit a community event.';
+      empty.appendChild(heading);
+      empty.appendChild(msg);
+
       const resetBtn = document.createElement('button');
       resetBtn.type = 'button';
       resetBtn.className = 'btn-secondary';
       resetBtn.textContent = 'Clear filters';
       resetBtn.addEventListener('click', clearFilters);
-      empty.appendChild(resetBtn);
+      actions.appendChild(resetBtn);
+
+      const submitLink = document.createElement('a');
+      submitLink.className = 'btn-primary';
+      submitLink.href = '/submit.html';
+      submitLink.textContent = 'Submit an event';
+      actions.appendChild(submitLink);
+    } else {
+      statusEl.textContent = 'No upcoming community events published yet.';
+      heading.textContent = 'No upcoming events published yet';
+      msg.textContent = 'Community submissions and verified regional municipal feeds across Estevan, Weyburn, Bienfait, Macoun, and Ocean Man First Nation appear here once approved.';
+      empty.appendChild(heading);
+      empty.appendChild(msg);
+
+      const submitLink = document.createElement('a');
+      submitLink.className = 'btn-primary';
+      submitLink.href = '/submit.html';
+      submitLink.textContent = 'Submit a community event';
+      actions.appendChild(submitLink);
     }
+
+    empty.appendChild(actions);
     agendaEl.appendChild(empty);
     return;
   }
@@ -380,7 +408,7 @@ async function fetchAgenda() {
   });
 
   try {
-    const res = await fetch(`/api/events?${params}`);
+    const res = await fetch(`/api/events?${params}`, { cache: 'no-cache' });
     if (!res.ok) throw new Error('Could not load events');
     const events = await res.json();
     if (reqId !== agendaRequestId || state.view !== 'agenda') return;
@@ -419,7 +447,7 @@ function ensureCalendar() {
           town: state.town,
           category: state.category,
         });
-        const res = await fetch(`/api/events?${params}`);
+        const res = await fetch(`/api/events?${params}`, { cache: 'no-cache' });
         if (!res.ok) throw new Error('Could not load events');
         const events = await res.json();
         statusEl.textContent = `Showing ${events.length} ${events.length === 1 ? 'event' : 'events'} in this range`;

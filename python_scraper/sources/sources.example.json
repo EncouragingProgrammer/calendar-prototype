@@ -1,0 +1,58 @@
+{
+  "sources": [
+    {
+      "source_id": "estevan-municipal-rec",
+      "name": "City of Estevan Municipal & Recreation Calendar",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "feed_type": "ics",
+      "feed_url": "https://example.org/replace-with-verified-estevan-feed.ics",
+      "enabled": false
+    },
+    {
+      "source_id": "estevan-public-library",
+      "name": "Estevan Public Library Programs",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "feed_type": "jsonld",
+      "feed_url": "https://example.org/replace-with-verified-estevan-library.html",
+      "enabled": false
+    },
+    {
+      "source_id": "weyburn-municipal-rec",
+      "name": "City of Weyburn Community & Recreation Schedule",
+      "municipality": "Weyburn",
+      "license_type": "open_municipal_feed",
+      "feed_type": "ics",
+      "feed_url": "https://example.org/replace-with-verified-weyburn-feed.ics",
+      "enabled": false
+    },
+    {
+      "source_id": "bienfait-community",
+      "name": "Town of Bienfait Community & Arena Schedule",
+      "municipality": "Bienfait",
+      "license_type": "open_municipal_feed",
+      "feed_type": "ics",
+      "feed_url": "https://example.org/replace-with-verified-bienfait-feed.ics",
+      "enabled": false
+    },
+    {
+      "source_id": "macoun-community-library",
+      "name": "Village of Macoun & Library Programs",
+      "municipality": "Macoun",
+      "license_type": "open_municipal_feed",
+      "feed_type": "jsonld",
+      "feed_url": "https://example.org/replace-with-verified-macoun-events.html",
+      "enabled": false
+    },
+    {
+      "source_id": "ocean-man-first-nation",
+      "name": "Ocean Man First Nation Community & Cultural Events",
+      "municipality": "Ocean Man First Nation",
+      "license_type": "written_partner_agreement",
+      "feed_type": "jsonld",
+      "feed_url": "https://example.org/replace-with-verified-ocean-man-events.html",
+      "enabled": false
+    }
+  ]
+}

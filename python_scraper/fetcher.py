@@ -9,7 +9,7 @@ import urllib.request
 import urllib.robotparser
 
 DENIED_DOMAINS = ("discoverestevan.com", "gwevents.ca")
-DEFAULT_USER_AGENT = "SoutheastSK-CommunityCalendar-Collector/1.0 (clean-room research prototype)"
+DEFAULT_USER_AGENT = "SoutheastSK-CommunityCalendar-Collector/1.0 (polite Southeast Saskatchewan municipal & community feed collector)"
 
 
 class BlockedDomainError(ValueError):

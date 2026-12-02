@@ -1,3 +1,4 @@
+// Strictly for isolated local testing and CI verification. Never import from server startup or run against staging/production databases.
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { db, initDb } from '../db.js';

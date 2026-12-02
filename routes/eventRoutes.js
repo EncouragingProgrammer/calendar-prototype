@@ -2,10 +2,12 @@ import { Router } from 'express';
 import * as events from '../services/eventService.js';
 import { ingestBatch } from '../services/ingestion.js';
 import { text, eventId } from '../services/validation.js';
+import { PUBLIC_CACHE_CONTROL } from './feedRoutes.js';
 
 export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit }) {
   const router = Router();
   router.get('/events', (req, res) => {
+    const isReviewer = !!req.session?.admin;
     const filters = {
       status: text(req.query.status, 'status', 20) || 'approved',
       q: text(req.query.q, 'search', 300) || '',
@@ -15,7 +17,11 @@ export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLi
       to: text(req.query.to, 'to', 40) || '',
       expand: text(req.query.expand, 'expand', 10) === 'true',
     };
-    res.json(events.listEvents(filters, !!req.session.admin));
+    const payload = events.listEvents(filters, isReviewer);
+    if (!isReviewer && filters.status === 'approved') {
+      res.set('Cache-Control', PUBLIC_CACHE_CONTROL);
+    }
+    res.json(payload);
   });
   router.post('/events/check-duplicate', duplicateCheckLimit, (req, res) => {
     res.json({ duplicates: events.findPotentialDuplicates(req.body ?? {}) });
@@ -27,7 +33,12 @@ export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLi
     res.json(ingestBatch(req.body));
   });
   router.get('/events/:id', (req, res) => {
-    res.json(events.getEvent(eventId(req.params.id), !!req.session.admin));
+    const isReviewer = !!req.session?.admin;
+    const payload = events.getEvent(eventId(req.params.id), isReviewer);
+    if (!isReviewer) {
+      res.set('Cache-Control', PUBLIC_CACHE_CONTROL);
+    }
+    res.json(payload);
   });
   router.post('/events', submissionLimit, async (req, res) => {
     res.status(201).json({ id: await events.submitEvent(req.body ?? {}) });

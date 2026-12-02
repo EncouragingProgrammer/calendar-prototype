@@ -1,11 +1,27 @@
 // Event details page. Reads ?id= from the URL and asks the API for that event.
 
-const id = new URLSearchParams(window.location.search).get('id');
+const ALLOWED_CATEGORIES = ['Arts', 'Community', 'Family', 'Sports', 'Other'];
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const CATEGORY_ICONS = {
+  Arts: '<path d="M12 2.5v7.5a2 2 0 1 1-1.5-1.94V4.5l-5 1v5.5a2 2 0 1 1-1.5-1.94V4l8-1.5Z" />',
+  Community: '<circle cx="5.5" cy="5.5" r="2" /><circle cx="11" cy="6" r="1.75" /><path d="M2 13.5c.3-2.2 1.8-3.5 3.5-3.5s3.2 1.3 3.5 3.5M9.5 13.5c.2-1.6 1.2-2.7 2.5-2.7 1.2 0 2.1.9 2.4 2.7" />',
+  Family: '<path d="M2.5 7.5 8 2.5l5.5 5M4 6.5v6.5h8V6.5" />',
+  Sports: '<path d="M5 2.5h6v3.5a3 3 0 0 1-6 0V2.5ZM3 3.5h2v2a2 2 0 0 1-2-2ZM13 3.5h-2v2a2 2 0 0 0 2-2ZM8 9v3.5M5.5 13.5h5" />',
+  Other: '<path d="M2.5 8.5V3.5a1 1 0 0 1 1-1h5l5 5-5 5-6-4Z" /><circle cx="5.75" cy="5.75" r=".75" fill="currentColor" />',
+};
+
+const params = new URLSearchParams(window.location.search);
+const id = params.get('id');
 const box = document.getElementById('event');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
+
+function iconMarkup(body) {
+  return `<svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
 
 function formatPhone(raw) {
   const digits = String(raw ?? '').replace(/\D/g, '');
@@ -15,89 +31,228 @@ function formatPhone(raw) {
   return raw;
 }
 
+function formatPlace(event) {
+  const province = event.province_code || 'SK';
+  const loc = (event.location || '').trim();
+  const muni = (event.municipality || '').trim();
+  const addr = (event.address || '').trim();
+
+  if (event.attendance_mode === 'online') {
+    return loc && !/^online\b/i.test(loc) ? `Online — ${loc}` : 'Online (Virtual Event)';
+  }
+
+  let primary = loc || (muni ? `${muni}, ${province}` : 'Location TBA');
+  if (loc && muni && !loc.toLowerCase().includes(muni.toLowerCase())) {
+    primary = `${loc} · ${muni}, ${province}`;
+  } else if (loc && !addr && muni && !/,\s*[A-Z]{2}$/.test(loc)) {
+    primary = `${loc}, ${province}`;
+  }
+
+  if (addr) {
+    return `${primary} (${addr})`;
+  }
+  return primary;
+}
+
+function formatAttendanceLabel(mode) {
+  if (mode === 'online') return 'Online (Virtual attendance)';
+  if (mode === 'mixed') return 'Hybrid (In-person and Online)';
+  return 'In-person';
+}
+
+function toReginaIso(localIso) {
+  if (!localIso) return undefined;
+  const trimmed = String(localIso).trim();
+  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed)) return trimmed;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) return `${trimmed}:00-06:00`;
+  return trimmed;
+}
+
+function syncClientJsonLd(e) {
+  if (document.querySelector('script[type="application/ld+json"]')) return;
+
+  const statusMap = {
+    scheduled: 'https://schema.org/EventScheduled',
+    cancelled: 'https://schema.org/EventCancelled',
+    postponed: 'https://schema.org/EventPostponed',
+    rescheduled: 'https://schema.org/EventRescheduled',
+  };
+  const modeMap = {
+    offline: 'https://schema.org/OfflineEventAttendanceMode',
+    online: 'https://schema.org/OnlineEventAttendanceMode',
+    mixed: 'https://schema.org/MixedEventAttendanceMode',
+  };
+  const place = {
+    '@type': 'Place',
+    name: e.location || e.municipality || 'Southeast Saskatchewan Venue',
+    address: {
+      '@type': 'PostalAddress',
+      ...(e.address ? { streetAddress: e.address } : {}),
+      ...(e.municipality ? { addressLocality: e.municipality } : {}),
+      addressRegion: e.province_code || 'SK',
+      addressCountry: 'CA',
+    },
+  };
+  const hasVirtual = Boolean(e.virtual_url && /^https?:\/\//i.test(e.virtual_url));
+  const virtualLoc = {
+    '@type': 'VirtualLocation',
+    url: hasVirtual ? e.virtual_url : window.location.href,
+  };
+
+  let location = place;
+  if (e.attendance_mode === 'online') location = virtualLoc;
+  else if (e.attendance_mode === 'mixed' || hasVirtual) location = [place, virtualLoc];
+
+  const payload = {
+    '@context': 'https://schema.org',
+    '@type': 'Event',
+    name: e.title,
+    startDate: toReginaIso(e.start_time),
+    ...(e.end_time ? { endDate: toReginaIso(e.end_time) } : {}),
+    eventStatus: statusMap[e.event_status] || statusMap.scheduled,
+    eventAttendanceMode: modeMap[e.attendance_mode] || modeMap.offline,
+    location,
+    ...(e.description ? { description: e.description } : {}),
+    url: window.location.href,
+  };
+
+  const script = document.createElement('script');
+  script.id = 'event-jsonld-client';
+  script.type = 'application/ld+json';
+  script.textContent = JSON.stringify(payload);
+  document.head.appendChild(script);
+}
+
 async function load() {
-  const res = await fetch('/api/events/' + id);
-  if (!res.ok) { box.textContent = 'Event not found.'; return; }
+  if (!id || !/^\d+$/.test(id)) {
+    box.textContent = 'Event not found.';
+    return;
+  }
+
+  const res = await fetch('/api/events/' + encodeURIComponent(id), { cache: 'no-cache' });
+  if (!res.ok) {
+    box.textContent = 'Event not found.';
+    return;
+  }
   const e = await res.json();
 
-  document.title = `${e.title} â€” Community Calendar`;
+  document.title = `${e.title} — Community Calendar`;
+  syncClientJsonLd(e);
 
-  const startStr = new Date(e.start_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.start_time) ? '' : '-06:00')).toLocaleString('en-CA', { timeZone: 'America/Regina' });
-  const endStr = e.end_time ? ` â€“ ${new Date(e.end_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.end_time) ? '' : '-06:00')).toLocaleString('en-CA', { timeZone: 'America/Regina' })}` : '';
-  const isExternalLink = /^https?:\/\//.test(e.source_url || '');
+  const startStr = new Date(
+    e.start_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.start_time) ? '' : '-06:00'),
+  ).toLocaleString('en-CA', { timeZone: 'America/Regina' });
+  const endStr = e.end_time
+    ? ` – ${new Date(e.end_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.end_time) ? '' : '-06:00')).toLocaleString('en-CA', { timeZone: 'America/Regina' })}`
+    : '';
+  const isExternalLink = /^https?:\/\//i.test(e.source_url || '');
+  const isVirtualLink = /^https?:\/\//i.test(e.virtual_url || '');
   const formattedPhone = e.contact_phone ? formatPhone(e.contact_phone) : '';
+  const category = ALLOWED_CATEGORIES.includes(e.category) ? e.category : 'Other';
+  const catSlug = category.toLowerCase();
+  const isCancelled = e.event_status === 'cancelled';
 
   const shareUrl = encodeURIComponent(window.location.href);
-  const shareText = encodeURIComponent(`${e.title} â€” ${startStr}`);
+  const shareText = encodeURIComponent(`${e.title} — ${startStr}`);
 
   box.innerHTML = `
     ${e.photo_url ? `
-      <img src="${esc(e.photo_url)}" alt="${esc(e.title)}"
-           style="width: 100%; max-height: 420px; object-fit: contain; border-radius: 8px; margin-bottom: 1rem;" />
+      <img src="${esc(e.photo_url)}" alt="${esc(e.title)}" class="event-detail-poster" />
     ` : ''}
 
-    <h2>${esc(e.title)}</h2>
-    <p class="meta"><strong>When:</strong> ${esc(startStr)}${esc(endStr)} (Saskatchewan time)</p>
-    <p class="meta"><strong>Where:</strong> ${esc(e.location || 'Location TBA')}${e.address ? ` (${esc(e.address)})` : ''}</p>
-    <p class="meta"><strong>Category:</strong> ${esc(e.category || 'Other')}</p>
+    <h2 class="event-detail-title${isCancelled ? ' is-cancelled' : ''}">${esc(e.title)}</h2>
 
-    <p style="margin: 1rem 0;">${esc(e.description || 'No description provided.')}</p>
+    <div class="badge-row event-detail-badges">
+      <span class="cat-badge cat-${catSlug}">
+        ${iconMarkup(CATEGORY_ICONS[category] || CATEGORY_ICONS.Other)}
+        <span>${esc(category)}</span>
+      </span>
+
+      ${e.municipality ? `
+        <span class="place-pill">
+          ${iconMarkup('<path d="M8 14s4.5-4 4.5-7.5a4.5 4.5 0 1 0-9 0C3.5 10 8 14 8 14Z" /><circle cx="8" cy="6.5" r="1.5" />')}
+          <span>${esc(e.municipality)}, ${esc(e.province_code || 'SK')}</span>
+        </span>
+      ` : ''}
+
+      ${e.event_status && e.event_status !== 'scheduled' ? `
+        <span class="status-badge status-${esc(e.event_status)}">
+          ${esc(e.event_status.charAt(0).toUpperCase() + e.event_status.slice(1))}
+        </span>
+      ` : ''}
+
+      ${e.rrule ? `
+        <span class="recurrence-badge">
+          ${iconMarkup('<path d="M12.5 5A5 5 0 0 0 4 4.5M3.5 2v3h3M3.5 11A5 5 0 0 0 12 11.5M12.5 14v-3h-3" />')}
+          <span>${esc(e.recurrence_summary || 'Recurring series')}</span>
+        </span>
+      ` : ''}
+    </div>
+
+    <p class="meta"><strong>When:</strong> ${esc(startStr)}${esc(endStr)} (Saskatchewan time)</p>
+    <p class="meta"><strong>Where:</strong> ${esc(formatPlace(e))}</p>
+    <p class="meta"><strong>Attendance:</strong> ${esc(formatAttendanceLabel(e.attendance_mode))}</p>
+
+    ${isVirtualLink ? `
+      <p class="meta">
+        <strong>Online Link:</strong>
+        <a class="virtual-join-link" href="${esc(e.virtual_url)}" target="_blank" rel="noopener noreferrer">${esc(e.virtual_url)}</a>
+      </p>
+    ` : ''}
+
+    <p class="event-detail-description">${esc(e.description || 'No description provided.')}</p>
 
     ${(e.contact_name || e.contact_phone || e.contact_email) ? `
-      <div style="border-top: 1px solid var(--border, #ccc); padding-top: 1rem; margin-top: 1rem;">
-        <h3 style="margin-bottom: 0.6rem;">Organizer Contact</h3>
-        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+      <div class="event-detail-contact">
+        <h3>Organizer Contact</h3>
+        <div class="event-detail-contact-list">
           ${e.contact_name ? `
-            <div style="padding: 0.5rem 0.85rem; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; font-weight: 700;">
-              Name: ${esc(e.contact_name)}
-            </div>
+            <div class="contact-pill">Name: ${esc(e.contact_name)}</div>
           ` : ''}
           ${formattedPhone ? `
-            <div style="padding: 0.5rem 0.85rem; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; font-weight: 700;">
-              Phone: <a href="tel:${esc(e.contact_phone)}">${esc(formattedPhone)}</a>
-            </div>
+            <div class="contact-pill">Phone: <a href="tel:${esc(e.contact_phone)}">${esc(formattedPhone)}</a></div>
           ` : ''}
           ${e.contact_email ? `
-            <div style="padding: 0.5rem 0.85rem; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; font-weight: 700;">
-              Email: <a href="mailto:${esc(e.contact_email)}">${esc(e.contact_email)}</a>
-            </div>
+            <div class="contact-pill">Email: <a href="mailto:${esc(e.contact_email)}">${esc(e.contact_email)}</a></div>
           ` : ''}
         </div>
       </div>
     ` : ''}
 
     ${isExternalLink ? `
-      <p><a href="${esc(e.source_url)}" target="_blank" rel="noopener">View original post on ${esc(e.source_name)}</a></p>
+      <p class="event-detail-source">
+        <a href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer">View original source (${esc(e.source_name)})</a>
+      </p>
     ` : ''}
 
-    <div style="display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--border, #ccc); padding-top: 1rem; margin-top: 1.25rem;">
+    <div class="event-detail-actions">
+      <a id="event-ics-link" class="btn-primary" href="/events/${esc(e.id)}.ics" download="event-${esc(e.id)}.ics">
+        ${iconMarkup('<rect x="2" y="3" width="12" height="11" rx="2" /><path d="M5 1.5v3M11 1.5v3M2 6.5h12" />')}
+        <span>Add to Calendar (.ics)</span>
+      </a>
+
       ${navigator.share ? `
-        <button type="button" id="native-share-btn" class="approve" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 0.95rem; font-weight: 600;">
-          Share Event
-        </button>
+        <button type="button" id="native-share-btn" class="btn-secondary">Share Event</button>
       ` : ''}
 
-      <a style="background: #1877F2; color: #ffffff; text-decoration: none; padding: 0.5rem 0.95rem; border-radius: 6px; font-weight: 600; display: inline-flex; align-items: center; gap: 0.45rem;"
-         href="https://www.facebook.com/sharer/sharer.php?u=${shareUrl}" target="_blank" rel="noopener" aria-label="Share on Facebook">
+      <a class="share-btn share-btn-facebook"
+         href="https://www.facebook.com/sharer/sharer.php?u=${shareUrl}" target="_blank" rel="noopener noreferrer" aria-label="Share on Facebook">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z"/>
         </svg>
         <span>Share</span>
       </a>
 
-      <a style="background: #000000; color: #ffffff; text-decoration: none; padding: 0.5rem 0.95rem; border-radius: 6px; font-weight: 600; display: inline-flex; align-items: center; gap: 0.45rem; border: 1px solid #333;"
-         href="https://twitter.com/intent/tweet?url=${shareUrl}&text=${shareText}" target="_blank" rel="noopener" aria-label="Post on X">
+      <a class="share-btn share-btn-x"
+         href="https://twitter.com/intent/tweet?url=${shareUrl}&text=${shareText}" target="_blank" rel="noopener noreferrer" aria-label="Post on X">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
         </svg>
         <span>Post</span>
       </a>
 
-      <button type="button" id="copy-link-btn" style="padding: 0.5rem 0.95rem; font-weight: 600;">
-        Copy Link
-      </button>
+      <button type="button" id="copy-link-btn" class="btn-secondary">Copy Link</button>
     </div>
-
   `;
 
   const nativeBtn = document.getElementById('native-share-btn');
@@ -106,7 +261,7 @@ async function load() {
       try {
         await navigator.share({
           title: e.title,
-          text: `${e.title} â€” ${startStr}`,
+          text: `${e.title} — ${startStr}`,
           url: window.location.href,
         });
       } catch {}
@@ -114,11 +269,14 @@ async function load() {
   }
 
   document.getElementById('copy-link-btn').addEventListener('click', async (btnEvent) => {
-    await navigator.clipboard.writeText(window.location.href);
-    btnEvent.target.textContent = 'Link Copied!';
-    setTimeout(() => { btnEvent.target.textContent = 'Copy Event Link'; }, 2000);
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      btnEvent.target.textContent = 'Link Copied!';
+      setTimeout(() => { btnEvent.target.textContent = 'Copy Link'; }, 2000);
+    } catch {
+      btnEvent.target.textContent = 'Copy Failed';
+    }
   });
-
 }
 
 load();

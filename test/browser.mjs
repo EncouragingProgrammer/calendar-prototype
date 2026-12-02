@@ -25,6 +25,16 @@ try {
   const todayDate = new Date().toISOString().slice(0, 10);
   const startTime = `${todayDate}T18:00`;
 
+  // 0. Clean welcoming empty state before any approved events exist
+  await page.goto(base);
+  await page.getByRole('heading', { name: 'No upcoming events published yet' }).waitFor();
+  assert.equal(await page.locator('#agenda-view a[href="/submit.html"]').isVisible(), true);
+  const hasUniqueIdsEmpty = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
+    return new Set(ids).size === ids.length;
+  });
+  assert.equal(hasUniqueIdsEmpty, true, 'Duplicate DOM IDs found in empty state');
+
   // 1. Submit event and verify duplicate warning UX on submit.html
   await page.goto(`${base}/submit.html`);
   await page.locator('[name=title]').fill('Browser test community event');
@@ -83,10 +93,26 @@ try {
   await page.waitForFunction(() => window.location.search.includes('town=Estevan'));
   assert.match(await page.locator('#ics-subscribe-link').getAttribute('href'), /town=Estevan/);
 
-  // 4. Event detail navigation
+  // 4. Event detail navigation, .ics download link, and Schema.org JSON-LD
   await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().click();
   await page.getByRole('heading', { name: 'Edited browser event' }).waitFor();
   assert.match(await page.getByRole('link', { name: 'Share on Facebook' }).getAttribute('href'), /sharer.php\?u=/);
+  const icsHref = await page.locator('#event-ics-link').getAttribute('href');
+  assert.match(icsHref, /^\/events\/\d+\.ics$/);
+  const detailJsonLd = await page.evaluate(() => {
+    const script = document.querySelector('script[type="application/ld+json"]');
+    return script ? JSON.parse(script.textContent) : null;
+  });
+  assert.ok(detailJsonLd, 'Expected JSON-LD script on event detail page');
+  assert.equal(detailJsonLd['@context'], 'https://schema.org');
+  assert.equal(detailJsonLd['@type'], 'Event');
+  assert.equal(detailJsonLd.name, 'Edited browser event');
+  assert.equal(detailJsonLd.eventAttendanceMode, 'https://schema.org/OfflineEventAttendanceMode');
+  const hasUniqueIdsDetail = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
+    return new Set(ids).size === ids.length;
+  });
+  assert.equal(hasUniqueIdsDetail, true, 'Duplicate DOM IDs found on event detail page');
 
   // 5. Mobile viewport check (390x844): Agenda default, unique IDs, zero horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 });

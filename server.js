@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { db, initDb } from './db.js';
 import { SQLiteSessions } from './repositories/sessionRepository.js';
 import { createEventRoutes } from './routes/eventRoutes.js';
+import { createFeedRoutes } from './routes/feedRoutes.js';
 import { createSessionRoutes } from './routes/sessionRoutes.js';
 import { uploadDirectory } from './services/images.js';
 import { passwordMatches } from './services/sessionService.js';
@@ -28,8 +29,23 @@ export function createApp({
     'img-src': ["'self'", 'data:', 'https:', 'http:'],
     'upgrade-insecure-requests': production ? [] : null,
   } } }));
-  app.use(session({ secret: sessionSecret, store: new SQLiteSessions(), resave: false, saveUninitialized: false,
-    cookie: { httpOnly: true, sameSite: 'strict', secure: production, maxAge: 8 * 3600000 } }));
+  // Public cookie-free feeds and SSR event detail JSON-LD run before session middleware.
+  app.use(createFeedRoutes());
+  app.use('/uploads', express.static(uploadDirectory));
+  app.get('/favicon.ico', (req, res) => res.status(204).end());
+  app.get('/vendor/fullcalendar.js', (req, res) => res.sendFile(fileURLToPath(new URL('./node_modules/fullcalendar/index.global.min.js', import.meta.url))));
+  app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
+
+  const sessionMiddleware = session({ secret: sessionSecret, store: new SQLiteSessions(), resave: false, saveUninitialized: false,
+    cookie: { httpOnly: true, sameSite: 'strict', secure: production, maxAge: 8 * 3600000 } });
+  app.use('/api', (req, res, next) => {
+    const isAnonymousPublicRead =
+      req.method === 'GET' &&
+      !req.headers.cookie &&
+      (req.path === '/events' || /^\/events\/\d+$/.test(req.path));
+    if (isAnonymousPublicRead) return next();
+    return sessionMiddleware(req, res, next);
+  });
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (['POST', 'PUT', 'DELETE'].includes(req.method)) {
@@ -41,7 +57,7 @@ export function createApp({
   });
   app.use(express.json({ limit: '10mb' }));
   const requireAdmin = (req, res, next) => {
-    if (!req.session.admin) return res.status(401).json({ error: 'Sign in as a reviewer' });
+    if (!req.session?.admin) return res.status(401).json({ error: 'Sign in as a reviewer' });
     next();
   };
   const requireIngestKey = (req, res, next) => {
@@ -57,10 +73,6 @@ export function createApp({
   const duplicateCheckLimit = rateLimit({ windowMs: 15 * 60000, limit: 60, message: { error: 'Too many duplicate checks. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   app.use('/api', createSessionRoutes({ adminPassword, loginLimit }));
   app.use('/api', createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit }));
-  app.use('/uploads', express.static(uploadDirectory));
-  app.get('/favicon.ico', (req, res) => res.status(204).end());
-  app.get('/vendor/fullcalendar.js', (req, res) => res.sendFile(fileURLToPath(new URL('./node_modules/fullcalendar/index.global.min.js', import.meta.url))));
-  app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found' }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);

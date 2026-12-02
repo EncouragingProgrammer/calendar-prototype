@@ -1,31 +1,49 @@
-# JavaScript API
+# HTTP & Feed API Reference
 
-All writes accept JSON. Errors return an `error` message and an HTTP error status.
-Event dates use Saskatchewan local time in `YYYY-MM-DDTHH:mm` format.
+All JSON API write endpoints expect `Content-Type: application/json`, enforce same-origin browser checks on `POST`/`PUT`/`DELETE`, and return structured `{ "error": "..." }` payloads on failure. Canonical event timestamps use Saskatchewan local time (`America/Regina`, `YYYY-MM-DDTHH:MM`).
+
+## Public Feeds & Server-Rendered Event Pages (Cookie-Free)
+
+Anonymous `GET` requests to these endpoints emit **zero `Set-Cookie` headers** and return `Cache-Control: public, max-age=30, s-maxage=120, stale-while-revalidate=600`:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/events.ics` | RFC 5545 iCalendar feed of approved events (`?category=`, `?town=`, `?q=`), `Content-Type: text/calendar; charset=utf-8` |
+| `GET` | `/events/:id.ics` | Single approved event `.ics` attachment (`Content-Disposition: attachment; filename="event-:id.ics"`), or `404` |
+| `GET` | `/event.html?id=:id` | Event detail HTML with server-injected `<script type="application/ld+json">` (`Schema.org/Event`) when approved |
+
+## Public JSON Endpoints
+
+Anonymous `GET /api/events` and `GET /api/events/:id` responses emit zero `Set-Cookie` headers and set `Cache-Control: public, max-age=30, s-maxage=120, stale-while-revalidate=600`. Authenticated or state-changing endpoints return `Cache-Control: no-store`.
 
 | Method | Path | Behavior |
 | --- | --- | --- |
-| GET | `/api/session` | Whether this browser is signed in |
-| POST | `/api/session` | Sign in with `{ "password": "..." }` |
-| DELETE | `/api/session` | Sign out, send `{}` |
-| GET | `/api/events?status=approved&category=Arts&q=craft` | Public approved events. Other statuses require sign-in |
-| GET | `/api/events/:id` | Published event, or any status for a reviewer |
-| POST | `/api/events` | Guest submission, always pending |
-| PUT | `/api/events/:id` | Reviewer updates supplied fields, preserving omitted fields |
-| POST | `/api/events/:id/review` | Reviewer sets `status` and optional `notes` |
-| POST | `/api/events/archive-past` | Reviewer archives approved events whose end time has passed |
-| GET | `/api/imports` | Reviewer reads proposed source changes and recent import runs |
-| POST | `/api/imports/resolve` | Reviewer submits source_name, source_id, exact proposed snapshot and accept boolean |
+| `GET` | `/api/events` | List approved events; supports `status`, `q`, `category`, `town` (`Estevan`, `Weyburn`, `Bienfait`, `Macoun`, `Ocean Man First Nation`, `Online`), `from`, `to`, and `expand=true\|false` for `rrule` occurrences. Non-`approved` `status` requires reviewer auth |
+| `GET` | `/api/events/:id` | Return approved event details (plus `recurrence_summary`), or any status for signed-in reviewers |
+| `POST` | `/api/events/check-duplicate` | Rate-limited (60 req / 15 min) non-destructive duplicate check returning safe summary fields `{ "duplicates": [...] }` |
+| `POST` | `/api/events` | Rate-limited (20 req / 15 min) community event submission, always queued as `pending` |
 
-Statuses are pending, approved, rejected, archived. Events without an end time
-remain live through the end of their start date when bulk archiving is run.
+### Supported Submission & Event Fields
 
-Submissions require title and start_time. Optional fields include description,
-end_time, location, address, category, contact_name, contact_phone, contact_email,
-and photo_url. Photo input accepts JPEG/PNG/WebP data URLs or HTTP image URLs.
-Decoded uploads are limited to 5 MB and 40 million pixels and saved as JPEG files.
-The account_id field is reserved for a future authenticated account system.
+- **Required:** `title`, `start_time`
+- **Optional schedule & venue:** `end_time`, `rrule`, `timezone` (defaults to `America/Regina`), `location`, `address`, `municipality`, `province_code` (defaults to `SK`), `attendance_mode` (`offline` \| `online` \| `mixed`), `virtual_url`, `event_status` (`scheduled` \| `cancelled` \| `postponed` \| `rescheduled`)
+- **Optional details:** `description`, `category` (`Arts` \| `Community` \| `Family` \| `Sports` \| `Other`), `contact_name`, `contact_phone`, `contact_email`, `photo_url` (`data:image/(jpeg\|png\|webp)` up to 5 MB / 40M px, or HTTPS image URL)
 
-A public event includes its id, editorial event fields, source_name, source_url,
-status and scraped_at. Internal review notes and account fields are omitted.
-The earlier Python branch contract has not been updated alongside this JavaScript work.
+## Collector Ingestion Endpoint
+
+| Method | Path | Auth | Behavior |
+| --- | --- | --- | --- |
+| `POST` | `/api/ingest` | `X-Ingest-Key` header | Accepts an event object or `{ "events": [...] }` batch from `python_scraper/`, runs filter/dedup rules, stores filtered records as `status = 'filtered'`, creates valid new records as `status = 'pending'`, and holds changed details in `source_events` for review |
+
+## Reviewer & Session Endpoints
+
+| Method | Path | Auth | Behavior |
+| --- | --- | --- | --- |
+| `GET` | `/api/session` | Optional cookie | Returns `{ "authenticated": boolean }` |
+| `POST` | `/api/session` | Rate-limited (10 / 15 min) | Sign in with `{ "password": "..." }` and set `HttpOnly; SameSite=Strict` session cookie |
+| `DELETE` | `/api/session` | Session cookie | Destroy session and clear cookie |
+| `PUT` | `/api/events/:id` | Reviewer session | Update supplied editorial fields |
+| `POST` | `/api/events/:id/review` | Reviewer session | Set moderation `status` (`approved` \| `rejected` \| `pending` \| `archived` \| `filtered`) and internal `notes` |
+| `POST` | `/api/events/archive-past` | Reviewer session | Archive approved events whose end time (or start date end) has passed |
+| `GET` | `/api/imports` | Reviewer session | List pending source updates and recent ingest runs |
+| `POST` | `/api/imports/resolve` | Reviewer session | Accept or dismiss a proposed source snapshot (`{ source_name, source_id, proposed, accept }`) |

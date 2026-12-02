@@ -11,7 +11,7 @@ import {
 } from './validation.js';
 import { storePhoto } from './images.js';
 import { keepEvent as ingestionKeepEvent } from './ingestion.js';
-import { expandEventOccurrences, addDaysLocalIso } from './recurrence.js';
+import { expandEventOccurrences, addDaysLocalIso, describeRRule } from './recurrence.js';
 
 const statuses = ['pending', 'approved', 'rejected', 'archived', 'filtered'];
 
@@ -65,11 +65,14 @@ export function listEvents(filters, isReviewer) {
     category: filters.category || '',
     town: filters.town || '',
   });
-  const baseEvents = isReviewer ? rows : rows.map(publicEvent);
+  const visibleBase = (isReviewer ? rows : rows.map(publicEvent)).map(event => ({
+    ...event,
+    recurrence_summary: event.rrule ? describeRRule(event.rrule) : null,
+  }));
 
   if (expand) {
     const expanded = [];
-    for (const event of baseEvents) {
+    for (const event of visibleBase) {
       if (event.rrule) {
         const rangeStart = from || event.start_time;
         const rangeEnd = to || addDaysLocalIso(rangeStart, 365);
@@ -93,20 +96,24 @@ export function listEvents(filters, isReviewer) {
   }
 
   if (from || to) {
-    return baseEvents.filter(event => {
+    return visibleBase.filter(event => {
       if (event.rrule) return !to || event.start_time <= to;
       const evEnd = event.end_time || event.start_time;
       return (!from || evEnd >= from) && (!to || event.start_time <= to);
     });
   }
 
-  return baseEvents;
+  return visibleBase;
 }
 
 export function getEvent(id, isReviewer) {
   const event = requireEvent(id);
   if (event.status !== 'approved' && !isReviewer) throw Object.assign(new Error('Event not found'), { status: 404 });
-  return isReviewer ? event : publicEvent(event);
+  const visible = isReviewer ? event : publicEvent(event);
+  return {
+    ...visible,
+    recurrence_summary: visible.rrule ? describeRRule(visible.rrule) : null,
+  };
 }
 
 export async function submitEvent(body) {

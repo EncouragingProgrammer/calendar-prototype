@@ -203,10 +203,24 @@ test('POST /api/ingest requires X-Ingest-Key, records filtered events, and runs 
   });
   assert.equal(wrongKey.status, 401);
 
-  const { stdout: dryRunOut } = await execFileAsync('python', ['-m', 'python_scraper.run', '--dry-run'], {
+  // Default dry-run with no live sources configured emits 0 events (no synthetic data leak).
+  const { stdout: defaultDryRunOut } = await execFileAsync('python', ['-m', 'python_scraper.run', '--dry-run'], {
     cwd: repoRoot,
     encoding: 'utf8',
   });
+  assert.deepEqual(JSON.parse(defaultDryRunOut), {
+    dry_run: true,
+    collected: 0,
+    would_keep: 0,
+    would_filter: 0,
+    events: [],
+  });
+
+  const { stdout: dryRunOut } = await execFileAsync(
+    'python',
+    ['-m', 'python_scraper.run', '--fixture-dir', 'test/fixtures', '--dry-run'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
   const dryRunJson = JSON.parse(dryRunOut);
   assert.equal(dryRunJson.dry_run, true);
   assert.equal(dryRunJson.collected, 8);
@@ -215,7 +229,7 @@ test('POST /api/ingest requires X-Ingest-Key, records filtered events, and runs 
 
   const { stdout: liveOut } = await execFileAsync(
     'python',
-    ['-m', 'python_scraper.run', '--api-url', `${base}/api/ingest`, '--api-key', INGEST_KEY],
+    ['-m', 'python_scraper.run', '--fixture-dir', 'test/fixtures', '--api-url', `${base}/api/ingest`, '--api-key', INGEST_KEY],
     { cwd: repoRoot, encoding: 'utf8' },
   );
   assert.match(liveOut, /created=6/);
@@ -236,7 +250,7 @@ test('POST /api/ingest requires X-Ingest-Key, records filtered events, and runs 
   // Re-running Python collector keeps pending items unchanged without duplicating them.
   const { stdout: rerunOut } = await execFileAsync(
     'python',
-    ['-m', 'python_scraper.run', '--api-url', `${base}/api/ingest`, '--api-key', INGEST_KEY],
+    ['-m', 'python_scraper.run', '--fixture-dir', 'test/fixtures', '--api-url', `${base}/api/ingest`, '--api-key', INGEST_KEY],
     { cwd: repoRoot, encoding: 'utf8' },
   );
   assert.match(rerunOut, /created=0/);
@@ -329,6 +343,86 @@ test('POST /api/events/check-duplicate returns non-destructive matches without l
   const incompleteRes = await request('/api/events/check-duplicate', 'POST', { title: 'Partial Input' });
   assert.equal(incompleteRes.status, 200);
   assert.deepEqual(await incompleteRes.json(), { duplicates: [] });
+});
+
+test('GET /events.ics and GET /events/:id.ics emit valid RFC 5545 feeds with filtering', async () => {
+  const fullRes = await fetch(`${base}/events.ics`);
+  assert.equal(fullRes.status, 200);
+  assert.match(fullRes.headers.get('content-type'), /text\/calendar/i);
+  assert.match(fullRes.headers.get('content-disposition'), /inline;\s*filename="southeast-sk-events\.ics"/);
+  const fullIcs = await fullRes.text();
+  assert.match(fullIcs, /BEGIN:VCALENDAR/);
+  assert.match(fullIcs, /VERSION:2\.0/);
+  assert.match(fullIcs, /PRODID:-\/\/SE SK Community Calendar\/\/EN/);
+  assert.match(fullIcs, /CALSCALE:GREGORIAN/);
+  assert.match(fullIcs, /X-WR-TIMEZONE:America\/Regina/);
+  assert.match(fullIcs, /STATUS:CANCELLED/);
+  assert.match(fullIcs, /RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=8/);
+
+  const weyburnRes = await fetch(`${base}/events.ics?town=Weyburn&category=Arts`);
+  assert.equal(weyburnRes.status, 200);
+  const weyburnIcs = await weyburnRes.text();
+  assert.match(weyburnIcs, /Weyburn Tuesday Acoustic Jam/);
+  assert.doesNotMatch(weyburnIcs, /Bienfait Coal Country Farmers Market/);
+
+  const approvedSeries = db.prepare("SELECT id FROM events WHERE external_uid = 'seed-weyburn-tuesday-jam-series'").get();
+  const singleRes = await fetch(`${base}/events/${approvedSeries.id}.ics`);
+  assert.equal(singleRes.status, 200);
+  assert.match(singleRes.headers.get('content-disposition'), new RegExp(`attachment;\\s*filename="event-${approvedSeries.id}\\.ics"`));
+  const singleIcs = await singleRes.text();
+  assert.equal((singleIcs.match(/BEGIN:VEVENT/g) || []).length, 1);
+  assert.match(singleIcs, /RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=8/);
+
+  const pendingRow = db.prepare("SELECT id FROM events WHERE status = 'pending' LIMIT 1").get();
+  assert.equal((await fetch(`${base}/events/${pendingRow.id}.ics`)).status, 404);
+});
+
+test('GET /event.html injects SSR Schema.org Event JSON-LD and public routes emit zero Set-Cookie', async () => {
+  const cancelledRow = db.prepare("SELECT id FROM events WHERE external_uid = 'seed-estevan-cancelled-skate'").get();
+  const onlineRow = db.prepare("SELECT id FROM events WHERE external_uid = 'seed-se-sk-digital-webinar'").get();
+
+  const htmlRes = await fetch(`${base}/event.html?id=${cancelledRow.id}`);
+  assert.equal(htmlRes.status, 200);
+  assert.equal(htmlRes.headers.get('set-cookie'), null);
+  assert.equal(htmlRes.headers.get('cache-control'), 'public, max-age=30, s-maxage=120, stale-while-revalidate=600');
+  const html = await htmlRes.text();
+  const ldMatch = /<script id="event-jsonld" type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(ldMatch, 'Expected SSR JSON-LD script block on /event.html');
+  const cancelledLd = JSON.parse(ldMatch[1]);
+  assert.equal(cancelledLd['@context'], 'https://schema.org');
+  assert.equal(cancelledLd['@type'], 'Event');
+  assert.equal(cancelledLd.eventStatus, 'https://schema.org/EventCancelled');
+  assert.equal(cancelledLd.location['@type'], 'Place');
+  assert.equal(cancelledLd.location.address.addressRegion, 'SK');
+
+  const onlineHtml = await (await fetch(`${base}/event.html?id=${onlineRow.id}`)).text();
+  const onlineLd = JSON.parse(/<script id="event-jsonld" type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(onlineHtml)[1]);
+  assert.equal(onlineLd.eventAttendanceMode, 'https://schema.org/OnlineEventAttendanceMode');
+  assert.equal(onlineLd.location['@type'], 'VirtualLocation');
+  assert.equal(onlineLd.location.url, 'https://example.org/se-sk-volunteer-webinar');
+
+  for (const path of ['/events.ics', `/events/${onlineRow.id}.ics`, '/api/events', `/api/events/${onlineRow.id}`]) {
+    const publicRes = await fetch(`${base}${path}`);
+    assert.equal(publicRes.status, 200);
+    assert.equal(publicRes.headers.get('set-cookie'), null, `Unexpected Set-Cookie on ${path}`);
+    assert.equal(
+      publicRes.headers.get('cache-control'),
+      'public, max-age=30, s-maxage=120, stale-while-revalidate=600',
+      `Unexpected Cache-Control on ${path}`,
+    );
+  }
+
+  const loginRes = await request('/api/session', 'POST', { password: 'test-password-long' });
+  assert.equal(loginRes.status, 200);
+  const adminCookie = loginRes.headers.get('set-cookie').split(';')[0];
+  const pendingRes = await fetch(`${base}/api/events?status=pending`, { headers: { Cookie: adminCookie } });
+  assert.equal(pendingRes.status, 200);
+  assert.equal(pendingRes.headers.get('cache-control'), 'no-store');
+  await fetch(`${base}/api/session`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: '{}',
+  });
 });
 
 test('rate limit failures return the same JSON error shape', async () => {

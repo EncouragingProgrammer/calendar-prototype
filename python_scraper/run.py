@@ -1,4 +1,4 @@
-"""CLI runner for the Stage 1/Stage 2 Southeast Saskatchewan Python collector."""
+"""CLI runner for the Southeast Saskatchewan Python collector."""
 
 import argparse
 import json
@@ -15,18 +15,86 @@ from python_scraper.client import IngestClient, format_summary
 from python_scraper.fetcher import PoliteFetcher
 from python_scraper.filters import keep_event
 from python_scraper.normalizer import normalize_event
-from python_scraper.sources import SOURCES
+from python_scraper.parsers import parse_ics_events, parse_jsonld_events
+from python_scraper.sources import SOURCES, load_sources
 
 
-def run_collection(dry_run=False, api_url=None, api_key=None, cache_path=None):
+class _LocalFixtureSource:
+    """Read-only local fixture loader strictly for isolated automated tests (--fixture-dir)."""
+
+    NAME = "Stage 1 Southeast SK Fixtures"
+    SOURCE_ID = "stage1-fixtures"
+    LICENSE_TYPE = "open_municipal_feed"
+
+    def __init__(self, fixture_dir):
+        self.fixture_dir = Path(fixture_dir)
+
+    def collect(self, fetcher=None):
+        del fetcher
+        if not self.fixture_dir.is_dir():
+            raise FileNotFoundError(f"Fixture directory not found: {self.fixture_dir}")
+        events = []
+        for html_file in sorted(self.fixture_dir.glob("*.html")):
+            events.extend(
+                parse_jsonld_events(
+                    html_file.read_text(encoding="utf-8"),
+                    default_source_url="https://example.org/se-sk/fixtures.html",
+                )
+            )
+        for ics_file in sorted(self.fixture_dir.glob("*.ics")):
+            events.extend(
+                parse_ics_events(
+                    ics_file.read_text(encoding="utf-8"),
+                    default_source_url="https://example.org/se-sk/fixtures.ics",
+                )
+            )
+        return events
+
+
+def run_collection(
+    dry_run=False,
+    api_url=None,
+    api_key=None,
+    cache_path=None,
+    sources_config=None,
+    fixture_dir=None,
+):
     """Collect, normalize, filter-check, and optionally push events to POST /api/ingest."""
+    if fixture_dir:
+        sources_to_run = [_LocalFixtureSource(fixture_dir)]
+    elif sources_config or os.environ.get("SCRAPER_SOURCES_CONFIG"):
+        sources_to_run = load_sources(sources_config)
+    else:
+        sources_to_run = list(SOURCES)
+
+    if not sources_to_run:
+        if dry_run:
+            print(
+                json.dumps(
+                    {
+                        "dry_run": True,
+                        "collected": 0,
+                        "would_keep": 0,
+                        "would_filter": 0,
+                        "events": [],
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print(
+                "No live sources enabled. Configure a verified feed JSON via "
+                "--sources-config or SCRAPER_SOURCES_CONFIG (see python_scraper/sources/sources.example.json)."
+            )
+        return 0
+
     fetcher = PoliteFetcher(cache_path=cache_path)
     all_normalized = []
     source_failures = 0
     local_kept = 0
     local_filtered = 0
 
-    for source in SOURCES:
+    for source in sources_to_run:
         try:
             raw_events = source.collect(fetcher)
         except Exception as exc:
@@ -93,12 +161,24 @@ def main(argv=None):
         default=None,
         help="Optional JSON cache file for ETag/Last-Modified HTTP headers.",
     )
+    parser.add_argument(
+        "--sources-config",
+        default=None,
+        help="Path to JSON configuration defining verified live Southeast SK feeds.",
+    )
+    parser.add_argument(
+        "--fixture-dir",
+        default=None,
+        help="Test-only local fixture directory (strictly for isolated automated tests).",
+    )
     args = parser.parse_args(argv)
     return run_collection(
         dry_run=args.dry_run,
         api_url=args.api_url,
         api_key=args.api_key,
         cache_path=args.cache_path,
+        sources_config=args.sources_config,
+        fixture_dir=args.fixture_dir,
     )
 
 
