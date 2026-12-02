@@ -450,6 +450,112 @@ button[aria-pressed="true"] {
   gap: 10px;
 }
 
+/* ---------- Submit Event Form (submit.html) ---------- */
+.submit-wrapper {
+  max-width: 680px;
+  margin: 1.5rem auto;
+  padding: 0 12px;
+}
+.submit-card {
+  padding: 1.5rem;
+  border-radius: 10px;
+}
+.submit-intro {
+  margin-bottom: 1.5rem;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 1.15rem;
+}
+.field label {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.65rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid var(--muted);
+  font: inherit;
+  box-sizing: border-box;
+  background: var(--card);
+  color: var(--text);
+}
+.field-hint {
+  margin: 0;
+}
+.recurrence-preview {
+  margin-top: -0.5rem;
+  margin-bottom: 1rem;
+}
+.photo-preview {
+  display: block;
+  max-height: 200px;
+  max-width: 100%;
+  margin-top: 0.75rem;
+  border-radius: 8px;
+  cursor: zoom-in;
+  object-fit: contain;
+}
+.section-divider {
+  margin: 1.5rem 0 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+.section-heading {
+  margin-bottom: 0.25rem;
+}
+.section-subtext {
+  margin-bottom: 1rem;
+}
+.btn-submit {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.8rem;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.form-status {
+  margin-top: 1rem;
+  text-align: center;
+}
+.photo-modal {
+  padding: 1rem;
+  border-radius: 10px;
+  border: none;
+  max-width: 90vw;
+  max-height: 90vh;
+}
+.photo-modal-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.photo-modal-img {
+  max-width: 85vw;
+  max-height: 80vh;
+  object-fit: contain;
+  border-radius: 6px;
+}
+@media (max-width: 600px) {
+  .field-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
 /* ---------- Duplicate Warning Banner (submit.html) ---------- */
 .duplicate-warning {
   margin: 0 0 1.25rem;

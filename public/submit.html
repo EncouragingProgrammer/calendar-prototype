@@ -6,24 +6,6 @@
   <title>Submit an Event — Community Calendar</title>
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/style.css" />
-  <style>
-    .submit-wrapper { max-width: 680px; margin: 1.5rem auto; padding: 0 12px; }
-    .submit-card { padding: 1.5rem; border-radius: 10px; }
-    .field { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 1.15rem; }
-    .field label { font-weight: 600; font-size: 0.95rem; }
-    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-    .field input, .field select, .field textarea {
-      width: 100%; min-height: 44px; padding: 0.65rem 0.75rem; border-radius: 6px;
-      border: 1px solid var(--muted); font: inherit; box-sizing: border-box;
-      background: var(--card); color: var(--text);
-    }
-    .section-divider {
-      margin: 1.5rem 0 1.25rem; padding-top: 1.25rem;
-      border-top: 1px solid var(--border);
-    }
-    .btn-submit { width: 100%; min-height: 48px; padding: 0.8rem; font-size: 1rem; font-weight: 700; cursor: pointer; }
-    @media (max-width: 600px) { .field-row { grid-template-columns: 1fr; gap: 0; } }
-  </style>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to event form</a>
@@ -42,7 +24,7 @@
   <main id="main-content" class="submit-wrapper" tabindex="-1">
     <div class="card submit-card">
       <h2>Post a Community Event</h2>
-      <p class="meta" style="margin-bottom: 1.5rem;">
+      <p class="meta submit-intro">
         Submissions go to our team for review before publishing. Only Title and Start Time are required.
       </p>
 
@@ -127,7 +109,7 @@
             <input id="recurrence_count" type="number" name="recurrence_count" min="2" max="52" value="4" />
           </div>
         </div>
-        <p id="recurrence-preview" class="meta" aria-live="polite" style="margin-top: -0.5rem; margin-bottom: 1rem;"></p>
+        <p id="recurrence-preview" class="meta recurrence-preview" aria-live="polite"></p>
 
         <div class="field">
           <label for="description">Event Details</label>
@@ -136,15 +118,14 @@
 
         <div class="field">
           <label for="photo_file">Event Poster or Photo (Optional)</label>
-          <p class="meta" style="margin: 0;">Minimum 600 × 315 px (16:9 landscape recommended). Click preview to view full size.</p>
+          <p class="meta field-hint">Minimum 600 × 315 px (16:9 landscape recommended). Click preview to view full size.</p>
           <input id="photo_file" type="file" accept="image/*" />
-          <img id="photo-preview" alt="Click to view full photo" title="Click to view full size"
-               style="display:none; max-height: 200px; max-width: 100%; margin-top: 0.75rem; border-radius: 8px; cursor: zoom-in; object-fit: contain;" />
+          <img id="photo-preview" class="photo-preview" alt="Click to view full photo" title="Click to view full size" hidden />
         </div>
 
         <div class="section-divider">
-          <h3 style="margin-bottom: 0.25rem;">Organizer Contact (Optional)</h3>
-          <p class="meta" style="margin-bottom: 1rem;">Only fill in what you want displayed or shared with reviewers.</p>
+          <h3 class="section-heading">Organizer Contact (Optional)</h3>
+          <p class="meta section-subtext">Only fill in what you want displayed or shared with reviewers.</p>
 
           <div class="field-row">
             <div class="field">
@@ -173,14 +154,14 @@
         </section>
 
         <button type="submit" class="approve btn-submit">Submit Event</button>
-        <p id="form-status" class="meta" role="status" aria-live="polite" style="margin-top: 1rem; text-align: center;"></p>
+        <p id="form-status" class="meta form-status" role="status" aria-live="polite"></p>
       </form>
     </div>
 
-    <dialog id="photo-modal" style="padding: 1rem; border-radius: 10px; border: none; max-width: 90vw; max-height: 90vh;">
-      <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem;">
+    <dialog id="photo-modal" class="photo-modal">
+      <div class="photo-modal-content">
         <button type="button" id="close-photo-modal">Close ✕</button>
-        <img id="photo-modal-img" alt="Full size event poster" style="max-width: 85vw; max-height: 80vh; object-fit: contain; border-radius: 6px;" />
+        <img id="photo-modal-img" class="photo-modal-img" alt="Full size event poster" />
       </div>
     </dialog>
   </main>

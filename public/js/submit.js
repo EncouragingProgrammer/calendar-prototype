@@ -218,7 +218,7 @@ fileInput.addEventListener('change', async () => {
   if (!file) {
     processingPhoto = false;
     uploadedPhotoData = null;
-    previewImg.style.display = 'none';
+    previewImg.hidden = true;
     return;
   }
 
@@ -229,12 +229,12 @@ fileInput.addEventListener('change', async () => {
     if (version !== photoVersion) return;
     uploadedPhotoData = result.dataUrl;
     previewImg.src = uploadedPhotoData;
-    previewImg.style.display = 'block';
+    previewImg.hidden = false;
     statusEl.textContent = `Ready (${result.width}×${result.height}px) — click image to inspect full size.`;
   } catch (err) {
     if (version !== photoVersion) return;
     uploadedPhotoData = null;
-    previewImg.style.display = 'none';
+    previewImg.hidden = true;
     fileInput.value = '';
     statusEl.textContent = err.message;
   } finally {
@@ -318,7 +318,7 @@ form.addEventListener('submit', async (e) => {
 
     form.reset();
     uploadedPhotoData = null;
-    previewImg.style.display = 'none';
+    previewImg.hidden = true;
     lastCheckedKey = '';
     lastDuplicates = [];
     confirmedDuplicateKey = '';

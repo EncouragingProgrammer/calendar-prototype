@@ -12,7 +12,11 @@ const { db } = await import('../db.js');
 const server = createApp({ adminPassword: 'browser-test-password', sessionSecret: 'browser-test-session-secret' }).listen(0, '127.0.0.1');
 await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+const browser = await chromium.launch({
+  channel: process.env.BROWSER_CHANNEL || 'chrome',
+  headless: process.env.HEADLESS !== 'false',
+  slowMo: Number(process.env.SLOW_MO || 0),
+});
 
 try {
   const page = await browser.newPage();
