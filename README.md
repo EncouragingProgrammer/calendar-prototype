@@ -1,84 +1,126 @@
 # Southeast Saskatchewan Community Calendar
 
-A clean-room, accessible regional events platform serving **Estevan**, **Weyburn**, **Bienfait**, **Macoun**, and **Ocean Man First Nation**. Built as a **Node.js / Express + SQLite** modular monolith paired with a **zero-dependency Python stdlib feed collector**, the application unifies verified municipal feeds and community submissions behind a human moderation queue before publishing to a mobile-first agenda UI, RFC 5545 `.ics` feeds, and Schema.org `Event` JSON-LD pages.
+A clean-room, accessible regional civic events platform serving **Southeast Saskatchewan** and **Treaty 4 First Nations** — including **Estevan**, **RM of Estevan**, **Weyburn**, **Bienfait**, **Macoun**, **Carlyle**, **Oxbow**, **Lampman**, **Midale**, **Stoughton**, **Carnduff**, **Alameda**, **Torquay**, **Benson**, **Ocean Man First Nation**, **Pheasant Rump Nakota First Nation**, and **White Bear First Nations**.
 
-## Architecture Overview
+Built as a **Node.js / Express + SQLite** modular monolith paired with a **Python 3 hybrid collector**, the application unifies community organizer submissions and authorized municipal, library, recreation, and partner feeds behind an authenticated moderation workflow before publishing to an accessible web calendar, RFC 5545 `.ics` subscriptions, and server-rendered Schema.org `Event` JSON-LD pages.
+
+## Hybrid Architecture Overview
 
 ```mermaid
 flowchart LR
-  Feeds["Authorized Municipal & Community Feeds (.ics / JSON-LD)"] --> Collector["python_scraper/ Collector (robots.txt + Rate Limit + ETag)"]
-  Submissions["Organizer Submissions (submit.html)"] --> ApiEvents["POST /api/events + Duplicate Check"]
-  Collector -->|"POST /api/ingest (X-Ingest-Key)"| Ingestion["Ingestion, Filtering & Dedup Fingerprint"]
-  ApiEvents --> Moderation["SQLite pending Queue (review.html)"]
+  Sources["Municipal Sites, Libraries, Recreation APIs, PDFs & .ics Feeds"] --> Collector["python_scraper/ (4-Pattern Collectors + 3-Layer HTML + venues.py)"]
+  Submissions["Organizer Submissions (/submit.html)"] --> ApiEvents["POST /api/events + Duplicate Detection"]
+  Collector -->|"POST /api/ingest (X-Ingest-Key)"| Ingestion["Validation, Classification & content_hash Upsert"]
+  ApiEvents --> Moderation["SQLite v3 (WAL) Moderation Queue (/review.html)"]
   Ingestion --> Moderation
-  Moderation -->|"Moderator Approval"| Published["Approved Regional Events (America/Regina)"]
-  Published --> AgendaUI["Mobile-First Agenda, Month & Week UI (WCAG 2.2 AA)"]
+  Moderation -->|"Reviewer Approval"| Published["Approved Regional Events (America/Regina)"]
+  Published --> PublicUI["Agenda, Month & Week Views + Clickable Pills (WCAG 2.2 AA)"]
   Published --> IcsFeed["GET /events.ics & /events/:id.ics (RFC 5545)"]
   Published --> JsonLd["GET /event.html?id=... (SSR Schema.org JSON-LD)"]
 ```
 
-## Production Capabilities
+### Key Capabilities
 
-- **Mobile-First Day-Grouped Agenda & Grid Switcher:** Launches directly into a sticky-header day-grouped agenda (`?view=agenda`) with a segmented `<button aria-pressed>` switcher for Month (`?view=month`) and Week (`?view=week`) views synced via `history.replaceState`.
-- **WCAG 2.2 AA Accessibility:** Zero duplicate DOM IDs, skip-to-content navigation, `>= 44x44px` interactive targets, visible `:focus-visible` outlines, and every category color paired with an inline `aria-hidden` SVG icon plus visible text label at `>= 4.5:1` contrast.
-- **RFC 5545 iCalendar Subscriptions:** Filterable `GET /events.ics` (`?town=`, `?category=`, and `?q=`) and per-event `GET /events/:id.ics` downloads with `America/Regina` `VTIMEZONE` definitions, escaped text, `STATUS` mapping (`CONFIRMED`, `TENTATIVE`, `CANCELLED`), and master `RRULE` support.
-- **Server-Rendered Schema.org JSON-LD:** `GET /event.html?id=...` embeds validated `Schema.org/Event` structured data directly in `<head>` covering `EventScheduled`/`EventCancelled`/`EventPostponed`/`EventRescheduled`, `Place` (`PostalAddress` in `SK`), and `VirtualLocation`.
-- **Cookie-Free Edge Caching:** Public `GET` endpoints (`/events.ics`, `/events/:id.ics`, `/event.html`, anonymous `/api/events`, anonymous `/api/events/:id`) emit **zero `Set-Cookie` headers** and set `Cache-Control: public, max-age=30, s-maxage=120, stale-while-revalidate=600`.
-- **Moderation & Duplicate Detection:** Community submissions and ingested feed updates pass through an authenticated `pending` review dashboard (`/review.html`), supported by SHA-256 deduplication fingerprints and non-destructive duplicate warnings on `POST /api/events/check-duplicate`.
+- **Public Calendar & Navigation (`/`, `/event.html`, `/submit.html`):**
+  - Day-grouped **Agenda**, **Month**, and **Week** views synced cleanly via explicit `URLSearchParams` (`?view=`, `?date=`, `?range=`, `?town=`, `?category=`, `?status=`, `?q=`), plus quick presets (`Today`, `This Weekend`, `This Month`, `Next 30 Days`), month/year jump controls, interactive metadata pills, contextual Back-to-Calendar links, Previous/Next event stepping, and mobile-responsive event cards.
+- **4-Pattern Python Collector & Universal 3-Layer HTML Pipeline (`python_scraper/`):**
+  - **Pattern 1:** City of Estevan multi-route extractor (`estevan_ca.py`) and booking/league schedule adapter (`schedule_api.py` for ActiveNet & SJHL/HockeyTech).
+  - **Pattern 2:** Multi-town regional aggregator hub adapter (`regional_hubs.py`) routing each event to its true municipality or First Nation via `python_scraper/venues.py`.
+  - **Pattern 3:** Reusable monthly PDF schedule extractor (`pdf_schedule.py`) using optional `pypdf`/`pdfplumber` with a built-in pure-stdlib `FlateDecode` fallback.
+  - **Pattern 4:** Plug-and-play inbound `.ics` feed adapter (`ics_feed.py`) with `ETag`/`Last-Modified`/SHA-256 unchanged-feed skipping and a 3-error circuit breaker (`SourceHealthTracker`).
+  - **Universal 3-Layer HTML Extraction (`parsers.py`, `filters.py`):** Runs Layer 1 (JSON-LD, `.ics`, Tribe REST JSON) -> Layer 2 (HTML calendar grids, tables, and cards) -> Layer 3 (plain-text upcoming lines & bounded weekly recurrences), filtering out empty placeholders and routine utility/admin notices while keeping strict priority status detection (preventing false-positive `cancelled` tags on cancellation policy boilerplate).
+- **SQLite v3 Storage & Moderation Workbench (`/review.html`):**
+  - WAL mode (`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON`), `raw_payload_json` capture, deterministic `content_hash` upserts, `category_locked` manual override protection, metadata-filtered proposed source updates, live collector status polling (`/api/admin/scrape/status`), and inspectable skipped-item details in Import history.
+- **Public Feeds & Cookie-Free Edge Caching:**
+  - `/events.ics`, `/events/:id.ics`, `/event.html`, anonymous `GET /api/events`, and anonymous `GET /api/events/:id` emit **zero `Set-Cookie` headers** and set public cache headers (`America/Regina` `VTIMEZONE` & `Schema.org/Event`).
 
-## Ethical Collection & Attribution Governance
-
-- **Verified Sources Only:** Live data enters only from community organizers (`/submit.html`) or authorized open municipal, public library, recreation, and written-partner `.ics` / Schema.org JSON-LD feeds configured in `python_scraper/`.
-- **Strict Policy Controls:** `PoliteFetcher` validates `robots.txt` rules, sends a transparent collector `User-Agent`, enforces per-host rate limiting, caches `ETag`/`Last-Modified` validators, and maintains a hard policy denylist rejecting unauthorized scraping targets.
-- **Provenance & Moderation Gate:** Collected records retain `source_name`, `source_url`, `external_source_id`, `external_uid`, and `license_type`, and are held in `pending` (or `filtered` with `filter_reason`) until human approval.
-
-## 5-Minute Quick Start
+## Local Setup
 
 Prerequisites: **Node.js >= 22.13** and **Python 3.10+**.
 
+Clone the repository into a local working directory (for example `./calendar-prototype` or `<path-to-repo>`) and install dependencies:
+
+### Windows PowerShell
+
 ```powershell
-# 1. Install Node.js dependencies
+cd <path-to-repo>
 npm install
 
-# 2. Configure local environment secrets
+# Create local environment file (never commit .env)
 Copy-Item .env.example .env
-# Edit .env to set strong ADMIN_PASSWORD, SESSION_SECRET, and INGEST_API_KEY values
 
-# 3. Start the web server (default http://127.0.0.1:3000)
+# Start local dev server (defaults to http://127.0.0.1:3000)
 npm start
 ```
 
-Verify installation and end-to-end behavior in an isolated temporary test database:
+### Linux / macOS (Bash)
 
-```powershell
+```bash
+cd <path-to-repo>
+npm install
+
+cp .env.example .env
+npm start
+```
+
+Optional PDF extractor enhancements (core collectors run on Python 3 stdlib without extra installs):
+
+```bash
+pip install -r python_scraper/requirements.txt
+```
+
+### Running Tests
+
+Both suites run completely offline against isolated temporary SQLite databases and fixture servers:
+
+```bash
 npm test
 npm run test:browser
 ```
 
-To run the Python collector against a verified feed configuration file (zero external pip installs required):
+To verify the Python collector safely without writing to a database:
 
-```powershell
-python -m python_scraper.run --sources-config path\to\sources.json --dry-run
-python -m python_scraper.run --sources-config path\to\sources.json
+```bash
+python -m python_scraper.run --fixture-dir test/fixtures --dry-run
 ```
+
+## Public Deployment Checklist
+
+Before deploying publicly behind HTTPS (e.g., Render, Railway, Fly.io, Nginx, or Cloudflare):
+
+1. **Required Environment Variables (`NODE_ENV=production`):**
+   - `NODE_ENV=production` (enables strict `Secure` cookies, HSTS/CSP `upgrade-insecure-requests`, template caching, and production secret checks).
+   - `PORT` (defaults to `3000`; host platforms inject automatically) and `HOST` (defaults to `0.0.0.0` in production).
+   - `TRUST_PROXY=1` (enabled by default in production so `X-Forwarded-Proto` / real client IPs work cleanly for rate limiting and same-origin checks).
+   - `ADMIN_PASSWORD`: strong unique reviewer passphrase (at least 12 characters; server refuses startup on missing or placeholder values).
+   - `SESSION_SECRET`: random 24+ character secret for signing cookies.
+   - `INGEST_API_KEY`: strong random key for `POST /api/ingest` (if omitted in production, `/api/ingest` cleanly returns `503` instead of using a default key).
+   - `PUBLIC_BASE_URL`: canonical `https://...` origin so `.ics` feeds and SSR JSON-LD meta tags emit accurate public links.
+2. **Persistent Storage Volumes:**
+   - Set `DATABASE_PATH` (for example `/var/data/calendar.db`) and `UPLOAD_DIR` (for example `/var/data/uploads`) on a persistent mounted disk so event history, sessions, and uploaded images survive container restarts and redeploys.
+3. **Feed Configuration (Opt-In Only):**
+   - Keep `python_scraper/sources/sources.example.json` disabled (`"enabled": false` on all entries).
+   - Maintain your deployment's authorized feed list in a separate untracked/mounted JSON file and point `SCRAPER_SOURCES_CONFIG` to it, plus optional `SCRAPER_HEALTH_PATH` on persistent storage for 3-error circuit-breaker tracking.
+4. **Backups & Upgrades:**
+   - Download consistent hot SQLite snapshots anytime from `/review.html` (`GET /api/admin/backup`) or CLI (`npm run backup`), and copy `UPLOAD_DIR` alongside the `.db` file.
+   - Schema migrations (`db.js`) run automatically and idempotently on startup (`PRAGMA user_version = 3` plus `scrape_runs.skipped_details_json`).
 
 ## Directory Layout
 
 ```text
 calendar-prototype/
-├── data/               # SQLite schema definition (schema.sql, version 2)
+├── data/               # SQLite schema definition (schema.sql)
 ├── docs/               # Architecture and HTTP/Feed API documentation
 ├── public/             # Clean-room static frontend (Agenda UI, submit, review, event detail)
-├── python_scraper/     # Zero-dependency Python 3 polite feed collector and normalizer
+├── python_scraper/     # Python 3 polite 4-pattern collector, venues dictionary, 3-layer parser
 ├── repositories/       # Parameterized SQLite queries (events & sessions)
 ├── routes/             # Express routers (feedRoutes, eventRoutes, sessionRoutes)
 ├── scraper/            # Compatibility filter re-export (scraper/filters.js)
-├── scripts/            # Operational database backup utility & isolated dev tooling
+├── scripts/            # Database backup, category backfill, and isolated seed utilities
 ├── services/           # Validation, ingestion, recurrence, iCalendar, JSON-LD, images
-├── test/               # Node test suite, Playwright browser suite, and isolated fixtures
-├── app.js              # Express application factory export
-├── db.js               # SQLite initialization & transactional PRAGMA user_version migrations
-└── server.js           # HTTP server entrypoint, Helmet CSP, rate limiters, session gating
+├── test/               # Node test suite, Playwright browser suite, and offline fixtures
+├── db.js               # SQLite initialization, WAL pragmas & idempotent schema migrations
+└── server.js           # HTTP server entrypoint, Helmet security headers, proxy & session gating
 ```
 
 ## Documentation
@@ -87,7 +129,4 @@ calendar-prototype/
 - [HTTP & Feed API Reference](docs/API.md)
 - [Contributor Guidelines](CONTRIBUTING.md)
 - [Python Collector Guide](python_scraper/README.md)
-
-## Team Credits
-
-Developed by the **Southeast College Computer Systems Technology & Technician Program (CSTTP)** project team in Estevan, Saskatchewan, combining Node.js/Express application engineering with clean-room Python data collection.
+- [Development Log](DEVLOG.md)

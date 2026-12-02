@@ -1,49 +1,41 @@
 # `python_scraper/` — Clean-Room Southeast Saskatchewan Event Collector
 
-This package uses **Python 3 standard library modules only** (zero `pip install` dependencies required). It collects events from verified municipal, library, recreation, and community partner feeds across Southeast Saskatchewan using four supported formats (`ics`, `jsonld`, `tribe_json`, and `auto` webpage discovery), normalizes them to the Express API schema, and submits batches to `POST /api/ingest` where valid events enter the `pending` moderation queue.
+This package collects public community events across Southeast Saskatchewan and Treaty 4 First Nations using Python 3 standard library modules (with optional `pypdf` / `pdfplumber` PDF acceleration alongside a built-in pure-stdlib `FlateDecode` fallback). Every source flows through regional venue/municipality normalization (`venues.py`), strict status/noise filtering (`filters.py`), and deterministic hashing (`normalizer.py`) before submitting batches to `POST /api/ingest` (`status = 'pending'`).
 
-## Supported Formats
+## Supported Patterns & Formats
 
-- `ics` — Direct RFC 5545 iCalendar (`.ics`) feeds.
-- `jsonld` — Schema.org `Event` `<script type="application/ld+json">` extraction (including `@graph` and nested lists).
-- `tribe_json` — WordPress "The Events Calendar" REST API (`/wp-json/tribe/events/v1/events`).
-- `auto` — Auto-detects `.ics`, `tribe_json`, or discovers `<link rel="alternate" type="text/calendar">` / `.ics` links and embedded JSON-LD from an HTML page.
+- `estevan_ca` — Pattern 1 City of Estevan multi-route extractor (`/events/`, `/news-room/`, `/ice-schedule/`, `/aquatic-schedule/`, `/fitness-schedule/`) capturing public drop-ins and civic events while ignoring private rentals and policy/rate notices.
+- `schedule_api` — Pattern 1 reusable JSON/HTML schedule adapter supporting ActiveNet facility calendars (`activenet`) and SJHL/HockeyTech league JSON feeds (`hockeytech`).
+- `regional_hub` — Pattern 2 multi-town regional aggregator adapter (`regional_hubs.py`) routing every event to its true municipality or First Nation via `venues.py`.
+- `pdf_schedule` — Pattern 3 reusable monthly PDF schedule extractor (`pdf_schedule.py`) for Southeast Regional Library branch calendars and municipal recreation PDFs, preserving raw PDF metadata in `raw_payload_json`.
+- `ics_feed` — Pattern 4 plug-and-play inbound RFC 5545 `.ics` feed adapter (`ics_feed.py`) with HTTP `ETag`/`Last-Modified` and SHA-256 unchanged-feed skipping plus `SourceHealthTracker` (3-error circuit breaker).
+- `auto`, `html`, `jsonld`, `ics`, `tribe_json` — General-purpose feed formats in `municipal_feeds.py` running universal 3-layer HTML extraction (`JSON-LD/.ics/Tribe` -> `HTML widgets/tables/cards` -> `plain-text upcoming lists & bounded weekly recurrences`).
 
 ## Usage
 
 ### 1. Configure Verified Regional Sources
 
-Copy `python_scraper/sources/sources.example.json` to an untracked `python_scraper/sources/sources.json` file (or pass `--sources-config` / `SCRAPER_SOURCES_CONFIG`), enable verified municipal or partner `.ics`/JSON-LD URLs, and run a dry-run check first:
+Copy `python_scraper/sources/sources.example.json` to an untracked `python_scraper/sources/sources.json` file (or pass `--sources-config` / `SCRAPER_SOURCES_CONFIG`), enable only verified open or written-partner feeds, and run a dry-run check first:
 
-```powershell
-python -m python_scraper.run --sources-config python_scraper/sources/sources.json --dry-run
+```bash
+python -m python_scraper.run --sources-config ./python_scraper/sources/sources.json --dry-run
 ```
 
-Without `python_scraper/sources/sources.json`, `--sources-config`, or `SCRAPER_SOURCES_CONFIG`, zero external requests are sent and `run.py` exits cleanly with `collected: 0`.
+All entries in `sources.example.json` ship with `"enabled": false`. Without an enabled feed config, `run.py` makes zero external requests and exits cleanly.
 
 ### 2. Live Ingestion to Express (`POST /api/ingest`)
 
-Start the Express server with a configured `INGEST_API_KEY`:
+Start the Express server with `INGEST_API_KEY` set, then run the collector:
 
-```powershell
-$env:INGEST_API_KEY = "replace-with-strong-ingest-key"
-npm start
+```bash
+INGEST_API_KEY="replace-with-strong-ingest-api-key" python -m python_scraper.run --sources-config ./python_scraper/sources/sources.json
 ```
 
-Then run the collector against your verified sources config:
-
-```powershell
-$env:INGEST_API_KEY = "replace-with-strong-ingest-key"
-python -m python_scraper.run --sources-config sources.local.json
-```
-
-Valid events are saved with `status = 'pending'` for human review at `/review.html`; rejected records are logged with `status = 'filtered'` and `filter_reason`.
+Valid events enter `pending` for human review at `/review.html`; rejected records are recorded with `status = 'filtered'` and inspected via **Import history** (`Show skipped`).
 
 ### 3. Isolated Test Fixture Verification
 
-Automated tests exercise the collector end-to-end against read-only test fixtures in `test/fixtures/` via the test-only `--fixture-dir` flag:
-
-```powershell
+```bash
 python -m python_scraper.run --fixture-dir test/fixtures --dry-run
 ```
 
@@ -54,17 +46,12 @@ python -m python_scraper.run --fixture-dir test/fixtures --dry-run
 | `--dry-run` | — | `false` | Collect, normalize, and report counts without posting to `/api/ingest` |
 | `--json` | — | `false` | Print a single structured JSON summary line (used by `POST /api/admin/scrape`) |
 | `--sources-config` | `SCRAPER_SOURCES_CONFIG` | `sources.json` (if present) | Path to JSON config defining verified municipal/community feeds |
+| `--health-path` | `SCRAPER_HEALTH_PATH` | unset | Persist per-source consecutive failure counts and circuit-breaker state |
 | `--api-url` | `INGEST_API_URL` | `http://127.0.0.1:3000/api/ingest` | Override target Express ingestion endpoint |
 | `--api-key` | `INGEST_API_KEY` | unset | Provide `X-Ingest-Key` header value |
-| `--cache-path` | — | unset | Persist HTTP `ETag` and `Last-Modified` validators across runs |
+| `--cache-path` | — | unset | Persist HTTP `ETag`, `Last-Modified`, and SHA-256 validators across runs |
 | `--fixture-dir` | — | unset | Test-only directory of local `.html`/`.ics` fixtures |
 
 ## Ethical Collector Guarantees (`fetcher.py`)
 
-Every live source uses `PoliteFetcher`, which automatically:
-
-- Enforces `robots.txt` rules via `urllib.robotparser`.
-- Identifies the collector with a descriptive `User-Agent`.
-- Applies per-domain request delays and honors HTTP `Retry-After`.
-- Sends `If-None-Match` / `If-Modified-Since` conditional caching headers.
-- Maintains a hard policy blocklist rejecting `discoverestevan.com` and `gwevents.ca` with `BlockedDomainError`.
+Every live source uses `PoliteFetcher`, which automatically enforces `robots.txt` rules, sends a transparent collector `User-Agent`, applies per-domain request throttling, honors `Retry-After`, caches `ETag`/`Last-Modified`/SHA-256 validators, and maintains a hard domain denylist (`discoverestevan.com`, `gwevents.ca`).

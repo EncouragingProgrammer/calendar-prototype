@@ -64,6 +64,21 @@ Work completed on November 11, 2026 (America/Regina), building on `js-playground
 
 ### Remaining work
 
-- Live local scraping sources, individual reviewer accounts, recurring-event editing, scheduled imports, notifications and deployment configuration still need implementation.
-- The current importer uses an offline sample. Reviewer access uses a shared password. Uploaded-image retention and cleanup need an operational policy.
-- GitHub Actions results will be available after publication; local checks are the verification recorded here.
+- Add verified live municipal/partner feed URLs in an untracked `sources.json` config when deploying publicly.
+- Optionally add per-moderator accounts or external notifications if moving beyond single shared reviewer credentials.
+
+## Session 5 — Hybrid Clean-Room Collector, Regional Normalization & Public Deployment Hardening
+
+- **Goal:** Upgrade regional coverage, ingestion reliability, moderation ergonomics, and public deployment readiness on branch `feat/hybrid-clean-room`.
+- **SQLite v3 & Ingestion Reliability:**
+  - Enabled WAL mode, foreign keys, and `busy_timeout = 5000`; added transactional v3 schema migrations (`raw_payload_json`, `content_hash`, `classification_source`, `classifier_version`, `category_locked`) and `scrape_runs.skipped_details_json`.
+  - Filtered internal metadata keys from `source_events` diffs so metadata-only re-scrapes never create empty `Source update` cards.
+  - Captured compact `{ title, source_url, reason }` entries (capped at 200 per run) in `scrape_runs` with an expandable `Show skipped (N)` table in `/review.html`.
+- **Modular Python Collector & Universal 3-Layer Extraction:**
+  - Added `python_scraper/venues.py` normalizing Southeast Saskatchewan towns (`Estevan`, `Weyburn`, `Bienfait`, `Macoun`, `Carlyle`, `Oxbow`, `Lampman`, `Midale`, `Stoughton`, `Carnduff`, `Alameda`, `Torquay`, `Benson`, `RM of Estevan`), facilities (`Affinity Place`, `Access Communications Aquatic Centre`, `Power Dodge Arena`, `Power Dodge Curling Centre`, `Souris Valley Museum`, `Orpheum Theatre`, `Royal Canadian Legion Br. 60`, etc.), and Treaty 4 First Nations (`Ocean Man First Nation`, `Pheasant Rump Nakota First Nation`, `White Bear First Nations` including `Bear Claw` and `Carlyle Lake` aliases).
+  - Implemented 4 reusable collector patterns (`estevan_ca.py`, `schedule_api.py`, `regional_hubs.py`, `pdf_schedule.py`, `ics_feed.py`) with HTTP `304`/SHA-256 unchanged skipping and a 3-error circuit breaker (`SourceHealthTracker`).
+  - Built universal 3-layer HTML extraction (`JSON-LD/.ics/Tribe` -> `HTML calendar widgets/tables/cards` -> `plain-text upcoming lists & bounded weekly recurrences`), noise/utility filtering, and strict priority status detection preventing false-positive `cancelled` tags on cancellation policy boilerplate.
+- **Public UI & Admin UX Polish:**
+  - Added clickable Category, Venue, and Status pills, explicit `URLSearchParams` synchronization, persistent view/date/filter return links, quick range presets (`Today`, `This Weekend`, `This Month`, `Next 30 Days`), month/year jump selectors, right-side Agenda card thumbnails/excerpts, server-backed `/api/admin/scrape/status` polling, and a pixelated matrix active state inside the Run Collector button.
+- **Deployment Hardening & Repo Hygiene:**
+  - Hardened `server.js` for reverse-proxy HTTPS deployments (`TRUST_PROXY`, `PUBLIC_BASE_URL`, `HOST`, `PORT`, `referrerPolicy`, strict production secret validation with placeholder rejection), refreshed `.env.example` and `.gitignore`, and kept all templates in `python_scraper/sources/sources.example.json` disabled by default.

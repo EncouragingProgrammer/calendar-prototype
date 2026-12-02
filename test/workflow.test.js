@@ -3436,6 +3436,90 @@ finally:
   assert.equal(ingestBody.errors.length, 0);
 });
 
+test('public deployment hardening: production secret guards, reverse-proxy trust, security headers, and safe example config', async () => {
+  const { createApp, assertProductionSecrets, resolveTrustProxy } = await import('../server.js');
+  const { readFileSync } = await import('node:fs');
+
+  // 1. Secret guards reject missing, short, or placeholder credentials
+  assert.throws(() => assertProductionSecrets({ adminPassword: '', sessionSecret: 'x'.repeat(32) }));
+  assert.throws(() => assertProductionSecrets({ adminPassword: 'choose-a-long-private-password', sessionSecret: 'x'.repeat(32) }));
+  assert.throws(() => assertProductionSecrets({ adminPassword: 'valid-strong-passphrase-1', sessionSecret: 'short' }));
+  assert.throws(() => assertProductionSecrets({
+    adminPassword: 'valid-strong-passphrase-1',
+    sessionSecret: '0123456789abcdef0123456789abcdef',
+    ingestApiKey: 'replace-with-random-ingest-api-key',
+  }));
+  assert.doesNotThrow(() => assertProductionSecrets({
+    adminPassword: 'valid-strong-passphrase-1',
+    sessionSecret: '0123456789abcdef0123456789abcdef',
+  }));
+
+  // Trust proxy helper defaults cleanly and avoids permissive boolean true
+  assert.equal(resolveTrustProxy(undefined, true), 1);
+  assert.equal(resolveTrustProxy(true, false), 1);
+  assert.equal(resolveTrustProxy('false', true), false);
+
+  // 2. Verify all sources.example.json entries are disabled and avoid blocked domains
+  const exampleCfg = JSON.parse(
+    readFileSync(join(repoRoot, 'python_scraper', 'sources', 'sources.example.json'), 'utf8'),
+  );
+  assert.ok(Array.isArray(exampleCfg.sources) && exampleCfg.sources.length >= 10);
+  for (const entry of exampleCfg.sources) {
+    assert.equal(entry.enabled, false, `Expected enabled=false on ${entry.source_id}`);
+    assert.doesNotMatch(String(entry.feed_url || ''), /discoverestevan\.com|gwevents\.ca/i);
+  }
+
+  // 3. Spin up isolated production-mode Express app behind simulated HTTPS reverse proxy
+  const prodApp = createApp({
+    adminPassword: 'production-reviewer-passphrase-99',
+    sessionSecret: 'prod-session-secret-0123456789abcdef0123456789',
+    ingestApiKey: '',
+    production: true,
+    trustProxy: 1,
+  });
+  const prodServer = prodApp.listen(0, '127.0.0.1');
+  await new Promise(resolve => prodServer.once('listening', resolve));
+  const prodBase = `http://127.0.0.1:${prodServer.address().port}`;
+  try {
+    // Missing INGEST_API_KEY cleanly returns 503 rather than falling back to a default key
+    const ingestDisabledRes = await fetch(`${prodBase}/api/ingest`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-Proto': 'https',
+        Origin: `https://127.0.0.1:${prodServer.address().port}`,
+      },
+      body: JSON.stringify({ events: [] }),
+    });
+    assert.equal(ingestDisabledRes.status, 503);
+    assert.equal(ingestDisabledRes.headers.get('x-powered-by'), null);
+    assert.equal(ingestDisabledRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(ingestDisabledRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.match(ingestDisabledRes.headers.get('content-security-policy') || '', /default-src/);
+
+    // Reverse-proxied X-Forwarded-Proto: https matches Origin https://host cleanly
+    const dupRes = await fetch(`${prodBase}/api/events/check-duplicate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-Proto': 'https',
+        'X-Forwarded-For': '203.0.113.45',
+        Origin: `https://127.0.0.1:${prodServer.address().port}`,
+      },
+      body: JSON.stringify({ title: 'Hardening Probe', start_time: '2028-05-01T18:00' }),
+    });
+    assert.equal(dupRes.status, 200);
+
+    // 404/error payloads emit JSON without stack traces
+    const notFoundRes = await fetch(`${prodBase}/api/nonexistent-endpoint`);
+    assert.equal(notFoundRes.status, 404);
+    const notFoundBody = await notFoundRes.json();
+    assert.deepEqual(Object.keys(notFoundBody), ['error']);
+  } finally {
+    await new Promise(resolve => prodServer.close(resolve));
+  }
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

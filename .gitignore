@@ -1,11 +1,17 @@
 # Python
 __pycache__/
+*.py[cod]
 *.pyc
+.pytest_cache/
 .venv/
 venv/
 .http_cache.json
 *.http_cache.json
+.scraper_health.json
+*.health.json
 python_scraper/sources/sources.json
+python_scraper/sources/*.local.json
+sources.local.json
 
 # JavaScript
 node_modules/
@@ -21,9 +27,12 @@ node_modules/
 *.sqlite-shm
 *.sqlite3-shm
 
-# Runtime uploads and secrets
+# Runtime uploads, backups, and secrets
 uploads/
+backups/
 .env
+.env.*
+!.env.example
 
 # Editors and OS
 .vscode/
