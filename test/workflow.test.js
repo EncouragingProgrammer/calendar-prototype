@@ -3520,6 +3520,46 @@ test('public deployment hardening: production secret guards, reverse-proxy trust
   }
 });
 
+test('cross-platform ensure-env script and devcontainer config work cleanly', async () => {
+  const { ensureEnvFile } = await import('../scripts/ensure-env.js');
+  const { existsSync, mkdirSync, readFileSync } = await import('node:fs');
+
+  const tmpLocalDir = join(directory, 'ensure-env-local');
+  mkdirSync(tmpLocalDir, { recursive: true });
+  writeFileSync(join(tmpLocalDir, '.env.example'), 'PORT=3000\nHOST=127.0.0.1\n');
+
+  // Copies .env.example -> .env on first local run
+  const logs = [];
+  const firstRun = ensureEnvFile({ rootDir: tmpLocalDir, env: {}, log: msg => logs.push(msg) });
+  assert.equal(firstRun.created, true);
+  assert.equal(existsSync(join(tmpLocalDir, '.env')), true);
+  assert.equal(readFileSync(join(tmpLocalDir, '.env'), 'utf8'), 'PORT=3000\nHOST=127.0.0.1\n');
+  assert.equal(logs.length, 1);
+
+  // Preserves existing .env on subsequent runs
+  writeFileSync(join(tmpLocalDir, '.env'), 'PORT=4100\n');
+  const secondRun = ensureEnvFile({ rootDir: tmpLocalDir, env: {} });
+  assert.equal(secondRun.created, false);
+  assert.equal(secondRun.skipped, 'already_exists');
+  assert.equal(readFileSync(join(tmpLocalDir, '.env'), 'utf8'), 'PORT=4100\n');
+
+  // Skips writing .env in CI or production environments
+  const tmpCiDir = join(directory, 'ensure-env-ci');
+  mkdirSync(tmpCiDir, { recursive: true });
+  writeFileSync(join(tmpCiDir, '.env.example'), 'PORT=3000\n');
+  assert.equal(ensureEnvFile({ rootDir: tmpCiDir, env: { CI: 'true' } }).skipped, 'ci_or_production');
+  assert.equal(ensureEnvFile({ rootDir: tmpCiDir, env: { NODE_ENV: 'production' } }).skipped, 'ci_or_production');
+  assert.equal(existsSync(join(tmpCiDir, '.env')), false);
+
+  // Devcontainer JSON is valid and forwards port 3000
+  const devcontainer = JSON.parse(
+    readFileSync(join(repoRoot, '.devcontainer', 'devcontainer.json'), 'utf8'),
+  );
+  assert.equal(devcontainer.postCreateCommand, 'npm install');
+  assert.deepEqual(devcontainer.forwardPorts, [3000]);
+  assert.equal(devcontainer.portsAttributes['3000'].onAutoForward, 'openPreview');
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

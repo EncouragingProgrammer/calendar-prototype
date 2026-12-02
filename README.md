@@ -38,36 +38,30 @@ flowchart LR
 
 Prerequisites: **Node.js >= 22.13** and **Python 3.10+**.
 
-Clone the repository into a local working directory (for example `./calendar-prototype` or `<path-to-repo>`) and install dependencies:
-
-### Windows PowerShell
-
-```powershell
-cd <path-to-repo>
-npm install
-
-# Create local environment file (never commit .env)
-Copy-Item .env.example .env
-
-# Start local dev server (defaults to http://127.0.0.1:3000)
-npm start
-```
-
-### Linux / macOS (Bash)
-
 ```bash
-cd <path-to-repo>
+git clone <repo-url>
+cd calendar-prototype
 npm install
-
-cp .env.example .env
 npm start
 ```
+
+On first run (outside CI/production), `npm start` automatically creates `.env` from `.env.example` via `scripts/ensure-env.js`, starts the app at `http://localhost:3000`, and prints a temporary local reviewer password and ingest key in the terminal when not set in `.env`.
 
 Optional PDF extractor enhancements (core collectors run on Python 3 stdlib without extra installs):
 
 ```bash
 pip install -r python_scraper/requirements.txt
 ```
+
+### Test in Browser (GitHub Codespaces)
+
+To test the app in your browser with zero local installation, open the repository in **GitHub Codespaces** (configured in [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) with **Node.js 22**, **Python 3.11**, automatic `npm install`, and forwarded port `3000`), then run:
+
+```bash
+npm start
+```
+
+When port `3000` forwards, open the **Community Calendar Preview** tab to inspect `/` and `/review.html`.
 
 ### Running Tests
 

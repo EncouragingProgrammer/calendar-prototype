@@ -10,7 +10,9 @@
   "scripts": {
     "scrape": "python -m python_scraper.run",
     "seed": "node --env-file-if-exists=.env scripts/seed.js",
+    "prestart": "node scripts/ensure-env.js",
     "start": "node --env-file-if-exists=.env server.js",
+    "predev": "node scripts/ensure-env.js",
     "dev": "node --env-file-if-exists=.env --watch server.js",
     "test": "node --test test/*.test.js",
     "test:browser": "node test/browser.mjs",

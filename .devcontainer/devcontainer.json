@@ -1,0 +1,17 @@
+{
+  "name": "Southeast Saskatchewan Community Calendar",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "features": {
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.11"
+    }
+  },
+  "postCreateCommand": "npm install",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "Community Calendar Preview",
+      "onAutoForward": "openPreview"
+    }
+  }
+}
