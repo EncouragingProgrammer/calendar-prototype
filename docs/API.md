@@ -33,7 +33,21 @@ Anonymous `GET /api/events` and `GET /api/events/:id` responses emit zero `Set-C
 
 | Method | Path | Auth | Behavior |
 | --- | --- | --- | --- |
-| `POST` | `/api/ingest` | `X-Ingest-Key` header | Accepts an event object or `{ "events": [...] }` batch from `python_scraper/`, runs filter/dedup rules, stores filtered records as `status = 'filtered'`, creates valid new records as `status = 'pending'`, and holds changed details in `source_events` for review |
+| `POST` | `/api/ingest` | `X-Ingest-Key` header | Accepts an event object, array, or `{ "events": [...] }` batch from `python_scraper/`, runs filter/dedup rules, stores filtered records as `status = 'filtered'`, creates valid new records as `status = 'pending'`, and holds changed details in `source_events` for review |
+
+Response shape for `POST /api/ingest`:
+
+```json
+{
+  "created": 6,
+  "updated": 0,
+  "unchanged": 0,
+  "duplicate": 0,
+  "filtered": 2,
+  "errors": [],
+  "results": [{ "title": "...", "id": 12, "outcome": "created" }]
+}
+```
 
 ## Reviewer & Session Endpoints
 

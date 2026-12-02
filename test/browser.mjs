@@ -54,9 +54,11 @@ try {
 
   // 2. Review, edit, and approve via admin dashboard
   await page.goto(`${base}/review.html`);
+  assert.equal(await page.title(), 'Admin Dashboard — Community Calendar');
   await page.locator('[name=password]').fill('browser-test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Browser test community event' }).waitFor();
+  assert.equal(await page.locator('button[data-filter="filtered"]').isVisible(), true);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.locator('#edit-form [name=title]').fill('Edited browser event');
   await page.getByRole('button', { name: 'Save Changes' }).click();
@@ -91,7 +93,11 @@ try {
   await page.locator('#view-agenda').click();
   await page.locator('#town').selectOption('Estevan');
   await page.waitForFunction(() => window.location.search.includes('town=Estevan'));
-  assert.match(await page.locator('#ics-subscribe-link').getAttribute('href'), /town=Estevan/);
+  await page.locator('button.cat-chip[data-category="Community"]').click();
+  await page.waitForFunction(() => window.location.search.includes('category=Community'));
+  const icsSubscribeHref = await page.locator('#ics-subscribe-link').getAttribute('href');
+  assert.match(icsSubscribeHref, /town=Estevan/);
+  assert.match(icsSubscribeHref, /category=Community/);
 
   // 4. Event detail navigation, .ics download link, and Schema.org JSON-LD
   await page.locator('#agenda-view a').filter({ hasText: 'Edited browser event' }).first().click();
@@ -108,6 +114,7 @@ try {
   assert.equal(detailJsonLd['@type'], 'Event');
   assert.equal(detailJsonLd.name, 'Edited browser event');
   assert.equal(detailJsonLd.eventAttendanceMode, 'https://schema.org/OfflineEventAttendanceMode');
+  assert.equal(detailJsonLd.location?.address?.addressRegion, 'SK');
   const hasUniqueIdsDetail = await page.evaluate(() => {
     const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
     return new Set(ids).size === ids.length;

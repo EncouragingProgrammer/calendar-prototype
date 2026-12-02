@@ -3,26 +3,32 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Admin Dashboard â€” Community Calendar</title>
+  <title>Admin Dashboard — Community Calendar</title>
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to admin queue</a>
   <header>
-    <h1>Admin Dashboard</h1>
-    <nav>
+    <div class="header-brand">
+      <h1>Admin Dashboard</h1>
+      <p class="header-subtitle">Southeast Saskatchewan</p>
+    </div>
+    <nav aria-label="Primary">
       <a href="/">Public Calendar</a>
       <a href="/submit.html">Submit Event</a>
-      <a href="/review.html">Admin Queue</a>
+      <a href="/review.html" aria-current="page">Admin Queue</a>
     </nav>
   </header>
-  <main>
+  <main id="main-content" tabindex="-1">
     <p>Manage incoming community events, edit live listings, and inspect archived cold storage.</p>
 
-    <p id="admin-status" role="status" aria-live="polite"></p><form id="login-form"><label>Reviewer password <input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button></form><div id="admin-controls" hidden><button id="logout" type="button">Sign out</button><div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap;">
+    <p id="admin-status" role="status" aria-live="polite"></p><form id="login-form"><label>Reviewer password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form><div id="admin-controls" hidden><button id="logout" type="button">Sign out</button><div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap;">
       <button type="button" data-filter="pending">Pending Review</button>
       <button type="button" data-filter="approved">Live Approved</button>
-      <button type="button" data-filter="rejected">Rejected</button><button type="button" data-filter="archived">Cold Storage (Archived)</button>
+      <button type="button" data-filter="rejected">Rejected</button>
+      <button type="button" data-filter="filtered">Filtered</button>
+      <button type="button" data-filter="archived">Cold Storage (Archived)</button>
       <button type="button" id="archive-past-btn" style="margin-left: auto;">Archive Past Events</button>
     </div>
 
@@ -53,6 +59,38 @@
         </label>
         <label>Venue / Location
           <input type="text" name="location" />
+        </label>
+        <label>Town / Municipality
+          <select name="municipality">
+            <option value="">Unspecified</option>
+            <option value="Estevan">Estevan</option>
+            <option value="Weyburn">Weyburn</option>
+            <option value="Bienfait">Bienfait</option>
+            <option value="Macoun">Macoun</option>
+            <option value="Ocean Man First Nation">Ocean Man First Nation</option>
+            <option value="Online">Online</option>
+          </select>
+        </label>
+        <label>Attendance Format
+          <select name="attendance_mode">
+            <option value="offline">In-person</option>
+            <option value="online">Online</option>
+            <option value="mixed">Hybrid (In-person + Online)</option>
+          </select>
+        </label>
+        <label>Online Event Link (URL)
+          <input type="url" name="virtual_url" />
+        </label>
+        <label>Event Status
+          <select name="event_status">
+            <option value="scheduled">Scheduled</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="postponed">Postponed</option>
+            <option value="rescheduled">Rescheduled</option>
+          </select>
+        </label>
+        <label>Recurrence Rule (RFC 5545 RRULE)
+          <input type="text" name="rrule" placeholder="e.g. FREQ=WEEKLY;BYDAY=TU;COUNT=8" />
         </label>
         <label>Street Address
           <input type="text" name="address" />

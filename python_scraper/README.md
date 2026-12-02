@@ -40,6 +40,17 @@ Automated tests exercise the collector end-to-end against read-only test fixture
 python -m python_scraper.run --fixture-dir test/fixtures --dry-run
 ```
 
+## CLI Flags & Environment Variables
+
+| Flag | Env Variable | Default | Purpose |
+| --- | --- | --- | --- |
+| `--dry-run` | — | `false` | Collect, normalize, and report counts without posting to `/api/ingest` |
+| `--sources-config` | `SCRAPER_SOURCES_CONFIG` | unset | Path to JSON config defining verified municipal/community feeds |
+| `--api-url` | `INGEST_API_URL` | `http://127.0.0.1:3000/api/ingest` | Override target Express ingestion endpoint |
+| `--api-key` | `INGEST_API_KEY` | unset | Provide `X-Ingest-Key` header value |
+| `--cache-path` | — | unset | Persist HTTP `ETag` and `Last-Modified` validators across runs |
+| `--fixture-dir` | — | unset | Test-only directory of local `.html`/`.ics` fixtures |
+
 ## Ethical Collector Guarantees (`fetcher.py`)
 
 Every live source uses `PoliteFetcher`, which automatically:

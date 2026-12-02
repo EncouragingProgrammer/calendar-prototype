@@ -21,7 +21,7 @@ flowchart LR
 
 - **Mobile-First Day-Grouped Agenda & Grid Switcher:** Launches directly into a sticky-header day-grouped agenda (`?view=agenda`) with a segmented `<button aria-pressed>` switcher for Month (`?view=month`) and Week (`?view=week`) views synced via `history.replaceState`.
 - **WCAG 2.2 AA Accessibility:** Zero duplicate DOM IDs, skip-to-content navigation, `>= 44x44px` interactive targets, visible `:focus-visible` outlines, and every category color paired with an inline `aria-hidden` SVG icon plus visible text label at `>= 4.5:1` contrast.
-- **RFC 5545 iCalendar Subscriptions:** Filterable `GET /events.ics` (`?town=` and `?category=`) and per-event `GET /events/:id.ics` downloads with `America/Regina` `VTIMEZONE` definitions, escaped text, `STATUS` mapping (`CONFIRMED`, `TENTATIVE`, `CANCELLED`), and master `RRULE` support.
+- **RFC 5545 iCalendar Subscriptions:** Filterable `GET /events.ics` (`?town=`, `?category=`, and `?q=`) and per-event `GET /events/:id.ics` downloads with `America/Regina` `VTIMEZONE` definitions, escaped text, `STATUS` mapping (`CONFIRMED`, `TENTATIVE`, `CANCELLED`), and master `RRULE` support.
 - **Server-Rendered Schema.org JSON-LD:** `GET /event.html?id=...` embeds validated `Schema.org/Event` structured data directly in `<head>` covering `EventScheduled`/`EventCancelled`/`EventPostponed`/`EventRescheduled`, `Place` (`PostalAddress` in `SK`), and `VirtualLocation`.
 - **Cookie-Free Edge Caching:** Public `GET` endpoints (`/events.ics`, `/events/:id.ics`, `/event.html`, anonymous `/api/events`, anonymous `/api/events/:id`) emit **zero `Set-Cookie` headers** and set `Cache-Control: public, max-age=30, s-maxage=120, stale-while-revalidate=600`.
 - **Moderation & Duplicate Detection:** Community submissions and ingested feed updates pass through an authenticated `pending` review dashboard (`/review.html`), supported by SHA-256 deduplication fingerprints and non-destructive duplicate warnings on `POST /api/events/check-duplicate`.
@@ -72,7 +72,7 @@ calendar-prototype/
 ├── python_scraper/     # Zero-dependency Python 3 polite feed collector and normalizer
 ├── repositories/       # Parameterized SQLite queries (events & sessions)
 ├── routes/             # Express routers (feedRoutes, eventRoutes, sessionRoutes)
-├── scraper/            # Compatibility filter re-export and ingestion helpers
+├── scraper/            # Compatibility filter re-export (scraper/filters.js)
 ├── scripts/            # Operational database backup utility & isolated dev tooling
 ├── services/           # Validation, ingestion, recurrence, iCalendar, JSON-LD, images
 ├── test/               # Node test suite, Playwright browser suite, and isolated fixtures

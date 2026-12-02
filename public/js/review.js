@@ -9,7 +9,7 @@ let events = [];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 async function api(path, method = 'GET', data) {
-  const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) });
+  const response = await fetch(path, { method, cache: 'no-cache', headers: { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
   return result;
@@ -23,18 +23,27 @@ async function perform(action) {
 }
 async function load() {
   events = await api('/api/events?' + new URLSearchParams({ status: filter }));
-  queue.innerHTML = events.length ? events.map(event => `
+  queue.innerHTML = events.length ? events.map(event => {
+    const metaParts = [event.start_time.replace('T', ' ')];
+    if (event.location) metaParts.push(event.location);
+    if (event.municipality) metaParts.push(`${event.municipality}, ${event.province_code || 'SK'}`);
+    if (event.category) metaParts.push(event.category);
+    if (event.attendance_mode && event.attendance_mode !== 'offline') metaParts.push(event.attendance_mode);
+    if (event.event_status && event.event_status !== 'scheduled') metaParts.push(`Status: ${event.event_status}`);
+    return `
     <article class="card">
       <h3>${esc(event.title)}</h3>
-      <p class="meta">${esc(event.start_time.replace('T', ' '))} · ${esc(event.location)} · ${esc(event.category)}</p>
-      <p>${esc(event.description)}</p>
+      <p class="meta">${esc(metaParts.join(' · '))}</p>
+      ${event.description ? `<p>${esc(event.description)}</p>` : ''}
+      ${event.filter_reason ? `<p class="meta"><strong>Filter reason:</strong> ${esc(event.filter_reason)}</p>` : ''}
       <p>${esc(event.source_name)} ${/^https?:\/\//.test(event.source_url) ? `<a href="${esc(event.source_url)}" target="_blank" rel="noopener">Original listing</a>` : ''}</p>
       ${event.review_notes ? `<p>Review notes — ${esc(event.review_notes)}</p>` : ''}
-      <button data-action="edit" data-id="${event.id}">Edit</button>
-      <button data-action="approved" data-id="${event.id}">Approve</button>
-      <button data-action="rejected" data-id="${event.id}">Reject</button>
-      <button data-action="archived" data-id="${event.id}">Archive</button>
-    </article>`).join('') : '<p>No events in this view.</p>';
+      <button type="button" data-action="edit" data-id="${event.id}">Edit</button>
+      <button type="button" data-action="approved" data-id="${event.id}">Approve</button>
+      <button type="button" data-action="rejected" data-id="${event.id}">Reject</button>
+      <button type="button" data-action="archived" data-id="${event.id}">Archive</button>
+    </article>`;
+  }).join('') : '<p>No events in this view.</p>';
   document.querySelectorAll('[data-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
   await loadImports();
 }

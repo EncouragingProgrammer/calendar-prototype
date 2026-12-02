@@ -425,6 +425,161 @@ test('GET /event.html injects SSR Schema.org Event JSON-LD and public routes emi
   });
 });
 
+test('python_scraper municipal_feeds loads example config, parses local .ics and JSON-LD feeds, and blocks denied domains', async () => {
+  const pythonScript = `
+import http.server
+import json
+from pathlib import Path
+import tempfile
+import threading
+
+from python_scraper.fetcher import BlockedDomainError, PoliteFetcher
+from python_scraper.sources.municipal_feeds import (
+    DEFAULT_REGIONAL_SLOTS,
+    FeedSource,
+    load_feed_sources,
+)
+
+# 1. Verify sources.example.json ships disabled by default and regional slots cover all 5 communities.
+example_sources = load_feed_sources("python_scraper/sources/sources.example.json")
+assert example_sources == [], f"Expected empty enabled list, got {example_sources}"
+municipalities = {slot["municipality"] for slot in DEFAULT_REGIONAL_SLOTS}
+assert municipalities == {
+    "Estevan",
+    "Weyburn",
+    "Bienfait",
+    "Macoun",
+    "Ocean Man First Nation",
+}
+
+ics_body = Path("test/fixtures/sample_events.ics").read_bytes()
+html_body = Path("test/fixtures/sample_events.html").read_bytes()
+
+class FeedHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/robots.txt":
+            payload = b"User-agent: *\\nAllow: /\\n"
+            ctype = "text/plain; charset=utf-8"
+        elif self.path == "/estevan.ics":
+            payload = ics_body
+            ctype = "text/calendar; charset=utf-8"
+        elif self.path == "/weyburn.html":
+            payload = html_body
+            ctype = "text/html; charset=utf-8"
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, format, *args):
+        return
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FeedHandler)
+thread = threading.Thread(target=server.serve_forever, daemon=True)
+thread.start()
+
+try:
+    port = server.server_address[1]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cfg_path = Path(tmpdir) / "sources.json"
+        cfg_path.write_text(
+            json.dumps({
+                "sources": [
+                    {
+                        "source_id": "disabled-feed",
+                        "name": "Disabled Municipal Feed",
+                        "municipality": "Macoun",
+                        "feed_type": "ics",
+                        "feed_url": f"http://127.0.0.1:{port}/estevan.ics",
+                        "enabled": False,
+                    },
+                    {
+                        "source_id": "local-estevan-ics",
+                        "name": "Local Estevan iCalendar Test Feed",
+                        "municipality": "Estevan",
+                        "license_type": "open_municipal_feed",
+                        "feed_type": "ics",
+                        "feed_url": f"http://127.0.0.1:{port}/estevan.ics",
+                        "enabled": True,
+                    },
+                    {
+                        "source_id": "local-weyburn-jsonld",
+                        "name": "Local Weyburn JSON-LD Test Feed",
+                        "municipality": "Weyburn",
+                        "license_type": "open_municipal_feed",
+                        "feed_type": "jsonld",
+                        "feed_url": f"http://127.0.0.1:{port}/weyburn.html",
+                        "enabled": True,
+                    },
+                ]
+            }),
+            encoding="utf-8",
+        )
+
+        enabled_sources = load_feed_sources(str(cfg_path))
+        assert [s.SOURCE_ID for s in enabled_sources] == [
+            "local-estevan-ics",
+            "local-weyburn-jsonld",
+        ]
+
+        fetcher = PoliteFetcher(min_delay_seconds=0)
+        ics_events = enabled_sources[0].collect(fetcher)
+        jsonld_events = enabled_sources[1].collect(fetcher)
+
+        assert len(ics_events) == 3
+        assert any(e.get("rrule") == "FREQ=WEEKLY;BYDAY=WE;COUNT=6" for e in ics_events)
+
+        assert len(jsonld_events) == 5
+        online_items = [e for e in jsonld_events if e.get("attendance_mode") == "online"]
+        assert len(online_items) == 1
+        assert online_items[0].get("virtual_url") == "https://example.org/se-sk/grant-webinar-join"
+        assert online_items[0].get("municipality") == "Weyburn"
+
+        blocked_urls = [
+            "https://discoverestevan.com/events",
+            "https://estevan.gwevents.ca/",
+            "https://gwevents.ca/events.ics",
+        ]
+        blocked_count = 0
+        for bad_url in blocked_urls:
+            bad_source = FeedSource(
+                name="Blocked Policy Target",
+                source_id="blocked-policy",
+                municipality="Estevan",
+                feed_url=bad_url,
+                enabled=True,
+            )
+            try:
+                bad_source.collect(fetcher)
+                raise AssertionError(f"Expected BlockedDomainError for {bad_url}")
+            except BlockedDomainError:
+                blocked_count += 1
+
+        print(json.dumps({
+            "ics_count": len(ics_events),
+            "jsonld_count": len(jsonld_events),
+            "blocked_count": blocked_count,
+        }))
+finally:
+    server.shutdown()
+    server.server_close()
+`;
+
+  const { stdout } = await execFileAsync('python', ['-c', pythonScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  const summary = JSON.parse(stdout);
+  assert.equal(summary.ics_count, 3);
+  assert.equal(summary.jsonld_count, 5);
+  assert.equal(summary.blocked_count, 3);
+});
+
 test('rate limit failures return the same JSON error shape', async () => {
   let response;
   for (let attempt = 0; attempt < 21; attempt++) {

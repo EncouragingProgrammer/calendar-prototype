@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { ingestEvent } from './services/ingestion.js';
 
-export const db = new DatabaseSync(process.env.DATABASE_PATH || new URL('calendar.db', import.meta.url));
+export const db = new DatabaseSync(process.env.DATABASE_PATH || process.env.DB_PATH || new URL('calendar.db', import.meta.url));
 export function initDb() {
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
   if (db.prepare('PRAGMA user_version').get().user_version >= 2) return;
