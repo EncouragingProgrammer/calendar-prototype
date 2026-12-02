@@ -3521,8 +3521,14 @@ test('public deployment hardening: production secret guards, reverse-proxy trust
 });
 
 test('cross-platform ensure-env script and devcontainer config work cleanly', async () => {
-  const { ensureEnvFile, DEFAULT_LOCAL_ADMIN_PASSWORD } = await import('../scripts/ensure-env.js');
-  const { existsSync, mkdirSync, readFileSync } = await import('node:fs');
+  const {
+    ensureEnvFile,
+    ensureSourcesConfig,
+    ensureLocalSetup,
+    DEFAULT_LOCAL_ADMIN_PASSWORD,
+    DEFAULT_LOCAL_ENABLED_SOURCE_IDS,
+  } = await import('../scripts/ensure-env.js');
+  const { copyFileSync, existsSync, mkdirSync, readFileSync } = await import('node:fs');
 
   const tmpLocalDir = join(directory, 'ensure-env-local');
   mkdirSync(tmpLocalDir, { recursive: true });
@@ -3531,17 +3537,19 @@ test('cross-platform ensure-env script and devcontainer config work cleanly', as
     'PORT=3000\nHOST=127.0.0.1\n# Reviewer password comment\n# ADMIN_PASSWORD=replace-with-strong-16plus-char-passphrase\n',
   );
 
-  // Uncomments ADMIN_PASSWORD with local reviewer default on first local run and logs review URL + password
+  // Uncomments ADMIN_PASSWORD with local reviewer default on first local run and sets AUTO_SEED/SEED_SAMPLE_DATA=false
   const logs = [];
   const firstRun = ensureEnvFile({ rootDir: tmpLocalDir, env: {}, log: msg => logs.push(msg) });
   assert.equal(firstRun.created, true);
   assert.equal(firstRun.adminPassword, DEFAULT_LOCAL_ADMIN_PASSWORD);
+  assert.equal(firstRun.autoSeed, 'false');
+  assert.equal(firstRun.seedSampleData, 'false');
   assert.equal(existsSync(join(tmpLocalDir, '.env')), true);
   const generatedEnv = readFileSync(join(tmpLocalDir, '.env'), 'utf8');
   assert.match(generatedEnv, /^ADMIN_PASSWORD=local-review-pass$/m);
   assert.doesNotMatch(generatedEnv, /^#\s*ADMIN_PASSWORD=/m);
+  assert.match(generatedEnv, /^AUTO_SEED=false$/m);
   assert.match(generatedEnv, /^SEED_SAMPLE_DATA=false$/m);
-  assert.equal(firstRun.seedSampleData, 'false');
   assert.equal(logs.length, 1);
   assert.match(logs[0], /http:\/\/127\.0\.0\.1:3000\/review\.html/);
   assert.match(logs[0], /local-review-pass/);
@@ -3569,13 +3577,68 @@ test('cross-platform ensure-env script and devcontainer config work cleanly', as
   assert.match(customLogs[0], /http:\/\/127\.0\.0\.1:4500\/review\.html/);
   assert.match(customLogs[0], /custom-shell-pass/);
 
-  // Skips writing .env in CI or production environments
+  // Auto-creates python_scraper/sources/sources.json from sources.example.json on first local run without mutating sources.example.json
+  const tmpSourcesDir = join(directory, 'ensure-sources-local');
+  const tmpSourcesSubdir = join(tmpSourcesDir, 'python_scraper', 'sources');
+  mkdirSync(tmpSourcesSubdir, { recursive: true });
+  copyFileSync(join(repoRoot, '.env.example'), join(tmpSourcesDir, '.env.example'));
+  const realExamplePath = join(repoRoot, 'python_scraper', 'sources', 'sources.example.json');
+  const copiedExamplePath = join(tmpSourcesSubdir, 'sources.example.json');
+  copyFileSync(realExamplePath, copiedExamplePath);
+  const setupLogs = [];
+  const setupRes = ensureLocalSetup({ rootDir: tmpSourcesDir, env: {}, log: msg => setupLogs.push(msg) });
+  assert.equal(setupRes.env.created, true);
+  assert.equal(setupRes.sources.created, true);
+  assert.equal(setupRes.sources.enabledCount, DEFAULT_LOCAL_ENABLED_SOURCE_IDS.length);
+  const generatedSourcesPath = join(tmpSourcesSubdir, 'sources.json');
+  assert.equal(existsSync(generatedSourcesPath), true);
+  const generatedSources = JSON.parse(readFileSync(generatedSourcesPath, 'utf8')).sources;
+  const enabledEntries = generatedSources.filter(s => s.enabled);
+  assert.equal(enabledEntries.length, DEFAULT_LOCAL_ENABLED_SOURCE_IDS.length);
+  assert.ok(enabledEntries.every(s => Boolean(String(s.feed_url || '').trim()) && s.license_type !== 'written_partner_agreement'));
+  const disabledCheckIds = ['rm-estevan', 'estevan-ex', 'weyburn-city', 'ocean-man-first-nation', 'explore-se-sask-hub'];
+  for (const disabledId of disabledCheckIds) {
+    assert.equal(generatedSources.find(s => s.source_id === disabledId)?.enabled, false, `Expected ${disabledId} disabled`);
+  }
+  const copiedExampleSources = JSON.parse(readFileSync(copiedExamplePath, 'utf8')).sources;
+  assert.ok(copiedExampleSources.every(s => s.enabled === false));
+  assert.equal(setupLogs.length, 2);
+
+  // Does not overwrite an existing customized sources.json
+  writeFileSync(generatedSourcesPath, JSON.stringify({ sources: [{ source_id: 'custom-only', enabled: true, feed_url: 'https://example.org/events.ics' }] }));
+  const preservedSourcesRun = ensureSourcesConfig({ rootDir: tmpSourcesDir, env: {} });
+  assert.equal(preservedSourcesRun.created, false);
+  assert.equal(preservedSourcesRun.skipped, 'already_exists');
+  assert.equal(JSON.parse(readFileSync(generatedSourcesPath, 'utf8')).sources[0].source_id, 'custom-only');
+
+  // Skips sources.json creation when SCRAPER_SOURCES_CONFIG is set in env or .env
+  const tmpExplicitEnvVarDir = join(directory, 'ensure-sources-explicit-envvar');
+  mkdirSync(join(tmpExplicitEnvVarDir, 'python_scraper', 'sources'), { recursive: true });
+  copyFileSync(realExamplePath, join(tmpExplicitEnvVarDir, 'python_scraper', 'sources', 'sources.example.json'));
+  assert.equal(
+    ensureSourcesConfig({ rootDir: tmpExplicitEnvVarDir, env: { SCRAPER_SOURCES_CONFIG: '/custom/sources.json' } }).skipped,
+    'explicit_config',
+  );
+  assert.equal(existsSync(join(tmpExplicitEnvVarDir, 'python_scraper', 'sources', 'sources.json')), false);
+
+  const tmpExplicitDotenvDir = join(directory, 'ensure-sources-explicit-dotenv');
+  mkdirSync(join(tmpExplicitDotenvDir, 'python_scraper', 'sources'), { recursive: true });
+  copyFileSync(realExamplePath, join(tmpExplicitDotenvDir, 'python_scraper', 'sources', 'sources.example.json'));
+  writeFileSync(join(tmpExplicitDotenvDir, '.env'), 'SCRAPER_SOURCES_CONFIG=./custom.sources.json\n');
+  assert.equal(ensureSourcesConfig({ rootDir: tmpExplicitDotenvDir, env: {} }).skipped, 'explicit_config');
+  assert.equal(existsSync(join(tmpExplicitDotenvDir, 'python_scraper', 'sources', 'sources.json')), false);
+
+  // Skips writing .env or sources.json in CI or production environments
   const tmpCiDir = join(directory, 'ensure-env-ci');
-  mkdirSync(tmpCiDir, { recursive: true });
+  mkdirSync(join(tmpCiDir, 'python_scraper', 'sources'), { recursive: true });
   writeFileSync(join(tmpCiDir, '.env.example'), 'PORT=3000\n');
+  copyFileSync(realExamplePath, join(tmpCiDir, 'python_scraper', 'sources', 'sources.example.json'));
   assert.equal(ensureEnvFile({ rootDir: tmpCiDir, env: { CI: 'true' } }).skipped, 'ci_or_production');
   assert.equal(ensureEnvFile({ rootDir: tmpCiDir, env: { NODE_ENV: 'production' } }).skipped, 'ci_or_production');
+  assert.equal(ensureSourcesConfig({ rootDir: tmpCiDir, env: { CI: 'true' } }).skipped, 'ci_or_production');
+  assert.equal(ensureSourcesConfig({ rootDir: tmpCiDir, env: { NODE_ENV: 'production' } }).skipped, 'ci_or_production');
   assert.equal(existsSync(join(tmpCiDir, '.env')), false);
+  assert.equal(existsSync(join(tmpCiDir, 'python_scraper', 'sources', 'sources.json')), false);
 
   // Devcontainer JSON is valid and forwards port 3000
   const devcontainer = JSON.parse(
@@ -3590,14 +3653,18 @@ test('fresh DB starts empty and sample seeding respects SEED_SAMPLE_DATA and pro
   const { isSampleSeedingEnabled, seedSyntheticEvents, SYNTHETIC_SEED_EVENTS } = await import('../scripts/seed.js');
   const { readFileSync } = await import('node:fs');
 
-  // .env.example disables sample seeding by default
-  assert.match(readFileSync(join(repoRoot, '.env.example'), 'utf8'), /^SEED_SAMPLE_DATA=false$/m);
+  // .env.example disables auto/sample seeding by default
+  const envExample = readFileSync(join(repoRoot, '.env.example'), 'utf8');
+  assert.match(envExample, /^AUTO_SEED=false$/m);
+  assert.match(envExample, /^SEED_SAMPLE_DATA=false$/m);
 
   // Flag helper checks SEED_SAMPLE_DATA / AUTO_SEED and blocks NODE_ENV=production
   assert.equal(isSampleSeedingEnabled({}), false);
-  assert.equal(isSampleSeedingEnabled({ SEED_SAMPLE_DATA: 'false' }), false);
+  assert.equal(isSampleSeedingEnabled({ AUTO_SEED: 'false', SEED_SAMPLE_DATA: 'false' }), false);
   assert.equal(isSampleSeedingEnabled({ SEED_SAMPLE_DATA: 'true' }), true);
+  assert.equal(isSampleSeedingEnabled({ AUTO_SEED: 'true', SEED_SAMPLE_DATA: 'false' }), true);
   assert.equal(isSampleSeedingEnabled({ AUTO_SEED: '1' }), true);
+  assert.equal(isSampleSeedingEnabled({ AUTO_SEED: 'true', NODE_ENV: 'production' }), false);
   assert.equal(isSampleSeedingEnabled({ SEED_SAMPLE_DATA: 'true', NODE_ENV: 'production' }), false);
 
   // In-process guard skips inserting when disabled or in production

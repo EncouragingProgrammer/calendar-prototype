@@ -59,7 +59,7 @@ export function createCollectorRunner({ ingestApiKey, execCollector } = {}) {
             {
               cwd: repoRoot,
               encoding: 'utf8',
-              timeout: 60000,
+              timeout: Number(process.env.COLLECTOR_TIMEOUT_MS || 180000),
               env: {
                 ...process.env,
                 INGEST_API_KEY: activeKey,

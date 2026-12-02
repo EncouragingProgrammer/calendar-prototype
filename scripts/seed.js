@@ -140,8 +140,8 @@ export function isSampleSeedingEnabled(env = process.env) {
   if (String(env?.NODE_ENV || '').trim().toLowerCase() === 'production') {
     return false;
   }
-  const flag = String(env?.SEED_SAMPLE_DATA ?? env?.AUTO_SEED ?? '').trim().toLowerCase();
-  return flag === 'true' || flag === '1' || flag === 'yes';
+  const isTruthy = value => ['true', '1', 'yes'].includes(String(value || '').trim().toLowerCase());
+  return isTruthy(env?.SEED_SAMPLE_DATA) || isTruthy(env?.AUTO_SEED);
 }
 
 export function seedSyntheticEvents({ force = false, env = process.env } = {}) {

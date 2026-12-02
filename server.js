@@ -13,6 +13,7 @@ import { createSessionRoutes } from './routes/sessionRoutes.js';
 import { uploadDirectory } from './services/images.js';
 import { passwordMatches } from './services/sessionService.js';
 import { createCollectorRunner } from './services/collectorService.js';
+import { ensureSourcesConfig } from './scripts/ensure-env.js';
 
 const WEAK_PLACEHOLDER_PATTERNS = [
   /^replace[-_]?with/i,
@@ -149,6 +150,9 @@ export function createApp({
 // Importing the factory for tests does not start a listening server.
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const production = process.env.NODE_ENV === 'production';
+  if (!production) {
+    ensureSourcesConfig();
+  }
   if (production) {
     assertProductionSecrets({
       adminPassword: process.env.ADMIN_PASSWORD,

@@ -45,9 +45,9 @@ npm install
 npm start
 ```
 
-On first run (outside CI/production), starting the server automatically creates `.env` from `.env.example` via [scripts/ensure-env.js](scripts/ensure-env.js) with `ADMIN_PASSWORD=local-review-pass` and `SEED_SAMPLE_DATA=false`, and serves the calendar at [http://localhost:3000](http://localhost:3000). Fresh clones start with an empty SQLite database (`0` pre-populated events) so you can populate listings directly by configuring sources and clicking Run Collector Now in the Admin Dashboard at [http://127.0.0.1:3000/review.html](http://127.0.0.1:3000/review.html) (sign in with `local-review-pass`, also printed in the terminal) or via the Python CLI collector.
+On first local run (`npm start` outside CI/production), [scripts/ensure-env.js](scripts/ensure-env.js) automatically creates `.env` (with `ADMIN_PASSWORD=local-review-pass`, `AUTO_SEED=false`, and `SEED_SAMPLE_DATA=false`) and generates `python_scraper/sources/sources.json` from `python_scraper/sources/sources.example.json` with the verified Southeast Saskatchewan regional feeds enabled (unless `SCRAPER_SOURCES_CONFIG` is explicitly set). Fresh clones start with an empty SQLite database (`0` pre-populated events) so you can sign in immediately at [http://127.0.0.1:3000/review.html](http://127.0.0.1:3000/review.html) using `local-review-pass` (also printed in the terminal), click **Run Collector Now**, and populate the moderation queue with zero manual config edits, or browse the calendar at [http://localhost:3000](http://localhost:3000).
 
-To optionally populate synthetic Southeast Saskatchewan sample events into a local dev database (never enabled in `NODE_ENV=production`), set `SEED_SAMPLE_DATA=true` in `.env` or run:
+To optionally populate synthetic Southeast Saskatchewan sample events into a local dev database (never enabled in `NODE_ENV=production`), set `AUTO_SEED=true` (or `SEED_SAMPLE_DATA=true`) in `.env` or run:
 
 ```bash
 npm run seed -- --force
