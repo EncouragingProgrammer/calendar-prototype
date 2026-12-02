@@ -9,6 +9,7 @@
   },
   "scripts": {
     "scrape": "node --env-file-if-exists=.env scraper/run.js",
+    "seed": "node --env-file-if-exists=.env scripts/seed.js",
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "node --env-file-if-exists=.env --watch server.js",
     "test": "node --test test/*.test.js",
@@ -22,6 +23,7 @@
     "express-session": "^1.19.0",
     "fullcalendar": "^6.1.15",
     "helmet": "^8.3.0",
+    "rrule": "^2.8.1",
     "sharp": "^0.35.5"
   },
   "devDependencies": {

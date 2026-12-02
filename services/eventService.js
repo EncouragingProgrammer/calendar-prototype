@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import * as repository from '../repositories/eventRepository.js';
 import { validateEvent, invalid, text } from './validation.js';
 import { storePhoto } from './images.js';
+import { keepEvent as ingestionKeepEvent } from './ingestion.js';
 
-const statuses = ['pending', 'approved', 'rejected', 'archived'];
-const requiredScrapeFields = ['title', 'start_time', 'source_url'];
-const blockedWords = ['buy cheap', 'casino', 'crypto giveaway'];
+const statuses = ['pending', 'approved', 'rejected', 'archived', 'filtered'];
+
+export const keepEvent = ingestionKeepEvent;
 
 export function publicEvent(event) {
-  const { review_notes, reviewed_at, account_id, attachments, ...visible } = event;
+  const { review_notes, reviewed_at, account_id, attachments, filter_reason, ...visible } = event;
   return visible;
 }
 
@@ -40,7 +41,7 @@ export function getEvent(id, isReviewer) {
 }
 
 export async function submitEvent(body) {
-  const event = validateEvent(body);
+  const event = validateEvent({ ...body, license_type: body.license_type || 'first_party_submission' });
   event.photo_url = await storePhoto(body.photo_url);
   return repository.createEvent(event, { name: 'User Form', url: `manual-${randomUUID()}` });
 }
@@ -62,7 +63,7 @@ export function reviewEvent(id, body) {
 export function archivePastEvents() {
   const localNow = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 16);
   return repository.transaction(() => {
-    const events = repository.listEvents({ status: 'approved', q: '', category: '' });
+    const events = repository.listEvents({ status: 'approved', q: '', category: '', town: '' });
     // An event without an end time remains live through its start date.
     const ids = events.filter(event => {
       const end = event.end_time || event.start_time.slice(0, 10) + 'T23:59';
@@ -72,15 +73,14 @@ export function archivePastEvents() {
   });
 }
 
-export function keepEvent(event) {
-  for (const field of requiredScrapeFields) {
-    if (!event[field]) return [false, `missing ${field}`];
-  }
-  const content = `${event.title} ${event.description ?? ''}`.toLowerCase();
-  for (const word of blockedWords) {
-    if (content.includes(word)) return [false, `blocked word '${word}'`];
-  }
-  return [true, 'ok'];
+export function findPotentialDuplicates(candidate) {
+  const validated = validateEvent({
+    title: candidate.title,
+    start_time: candidate.start_time,
+    municipality: candidate.municipality,
+    location: candidate.location,
+  });
+  return repository.findByDedupFingerprint(validated.dedup_fingerprint);
 }
 
 export function getImports() {

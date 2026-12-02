@@ -1,0 +1,36 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//SE SK Fixture//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:fixture-bienfait-curling-2027
+DTSTART:20270210T190000
+DTEND:20270210T213000
+SUMMARY:Bienfait Weekly Community Curling Night
+DESCRIPTION:Drop-in curling night at the Bienfait rink\, equipment available.
+LOCATION:Bienfait Curling Club\, Bienfait\, SK
+CATEGORIES:Sports
+RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=6
+URL:https://example.org/se-sk/bienfait-curling
+END:VEVENT
+BEGIN:VEVENT
+UID:fixture-macoun-storytime-2027
+DTSTART:20270214T103000
+DTEND:20270214T120000
+SUMMARY:Macoun Family Winter Storytime
+DESCRIPTION:Family reading and hot chocolate morning.
+LOCATION:Macoun Public Library\, Macoun\, SK
+CATEGORIES:Family
+URL:https://example.org/se-sk/macoun-storytime
+END:VEVENT
+BEGIN:VEVENT
+UID:fixture-ocean-man-craft-2027
+DTSTART:20270220T130000
+DTEND:20270220T160000
+SUMMARY:Ocean Man First Nation Beadwork Workshop
+DESCRIPTION:Community art workshop welcoming beginners and experienced crafters.
+LOCATION:Ocean Man First Nation Community Centre\, Ocean Man First Nation\, SK
+CATEGORIES:Arts
+URL:https://example.org/se-sk/ocean-man-beadwork
+END:VEVENT
+END:VCALENDAR

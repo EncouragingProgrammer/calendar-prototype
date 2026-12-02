@@ -1,11 +1,17 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 
+const execFileAsync = promisify(execFile);
+
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const directory = mkdtempSync(join(tmpdir(), 'calendar-test-'));
 process.env.DATABASE_PATH = join(directory, 'test.db');
 process.env.UPLOAD_DIR = join(directory, 'uploads');
@@ -22,7 +28,12 @@ const { createApp } = await import('../app.js');
 const { db, initDb } = await import('../db.js');
 const { ingestEvent } = await import('../services/ingestion.js');
 const { getEvent } = await import('../repositories/eventRepository.js');
-const app = createApp({ adminPassword: 'test-password-long', sessionSecret: 'test-secret-long-enough-for-session' });
+const INGEST_KEY = 'test-ingest-key-secret';
+const app = createApp({
+  adminPassword: 'test-password-long',
+  sessionSecret: 'test-secret-long-enough-for-session',
+  ingestApiKey: INGEST_KEY,
+});
 const server = app.listen(0, '127.0.0.1');
 await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -41,7 +52,11 @@ test('existing database migrates once and preserves its events', () => {
   assert.equal(getEvent(1).title, 'Existing event');
   initDb();
   assert.equal(getEvent(1).status, 'approved');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(getEvent(1).province_code, 'SK');
+  assert.equal(getEvent(1).attendance_mode, 'offline');
+  assert.equal(getEvent(1).event_status, 'scheduled');
+  assert.equal(getEvent(1).timezone, 'America/Regina');
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
 });
 test('submission, private review, editing, approval and archive work through HTTP', async () => {
   let response = await request('/api/events', 'POST', event);
@@ -122,10 +137,136 @@ test('10 MB parser accepts a 9 MB request and rejects oversized or malformed JSO
 test('scraper filter retains existing decisions through the service and compatibility entry point', async () => {
   const { keepEvent } = await import('../services/eventService.js');
   const { keepEvent: legacyFilter } = await import('../scraper/filters.js');
+  const { classifyCategory, extractEventStatus } = await import('../services/ingestion.js');
   assert.equal(keepEvent, legacyFilter);
   assert.deepEqual(keepEvent({ ...event, source_url: 'https://example.com/event' }), [true, 'ok']);
   assert.deepEqual(keepEvent({ ...event, source_url: 'https://example.com/event', description: 'BUY CHEAP tickets' }), [false, "blocked word 'buy cheap'"]);
+  assert.deepEqual(keepEvent({ ...event, source_url: 'https://example.com/event', start_time: '2020-01-01T10:00' }), [false, 'event is in the past']);
+  assert.deepEqual(keepEvent({ ...event, source_url: 'https://example.com/event', start_time: '2030-02-30T10:00' }), [false, 'invalid start_time']);
   assert.deepEqual(keepEvent(event), [false, 'missing source_url']);
+  assert.equal(classifyCategory({ title: 'Estevan Hockey Tournament', category: 'Other' }), 'Sports');
+  assert.deepEqual(extractEventStatus('CANCELLED: Winter Brass Concert'), {
+    event_status: 'cancelled',
+    title: 'Winter Brass Concert',
+  });
+});
+
+test('recurrence helper validates and expands RRULE series in America/Regina', async () => {
+  const { isValidRRule, expandEventOccurrences } = await import('../services/recurrence.js');
+  assert.equal(isValidRRule('FREQ=WEEKLY;BYDAY=TU;COUNT=4'), true);
+  assert.equal(isValidRRule('NOT_AN_RRULE'), false);
+  const occurrences = expandEventOccurrences(
+    {
+      id: 99,
+      title: 'Weekly Acoustic Jam',
+      start_time: '2027-01-12T19:00',
+      end_time: '2027-01-12T21:00',
+      rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=4',
+    },
+    '2027-01-01T00:00',
+    '2027-02-01T23:59',
+  );
+  assert.equal(occurrences.length, 3);
+  assert.equal(occurrences[0].occurrence_start, '2027-01-12T19:00');
+  assert.equal(occurrences[0].occurrence_end, '2027-01-12T21:00');
+});
+
+test('synthetic Southeast Saskatchewan seed is idempotent and filterable by town', async () => {
+  const { seedSyntheticEvents, SYNTHETIC_SEED_EVENTS } = await import('../scripts/seed.js');
+  const first = seedSyntheticEvents();
+  assert.equal(first.inserted, SYNTHETIC_SEED_EVENTS.length);
+  assert.equal(first.skipped, 0);
+  const second = seedSyntheticEvents();
+  assert.equal(second.inserted, 0);
+  assert.equal(second.skipped, SYNTHETIC_SEED_EVENTS.length);
+
+  const bienfait = await (await request('/api/events?town=Bienfait')).json();
+  assert.equal(bienfait.length, 1);
+  assert.equal(bienfait[0].municipality, 'Bienfait');
+  assert.equal(bienfait[0].province_code, 'SK');
+
+  const allApproved = await (await request('/api/events')).json();
+  assert.ok(allApproved.some(e => e.municipality === 'Ocean Man First Nation'));
+  assert.ok(allApproved.some(e => e.event_status === 'cancelled'));
+  assert.ok(allApproved.some(e => e.attendance_mode === 'online'));
+  assert.ok(allApproved.some(e => Boolean(e.rrule)));
+});
+
+test('POST /api/ingest requires X-Ingest-Key, records filtered events, and runs python_scraper end-to-end', async () => {
+  const unauthorized = await request('/api/ingest', 'POST', { events: [] });
+  assert.equal(unauthorized.status, 401);
+
+  const wrongKey = await fetch(base + '/api/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': 'wrong-key' },
+    body: JSON.stringify({ events: [] }),
+  });
+  assert.equal(wrongKey.status, 401);
+
+  const { stdout: dryRunOut } = await execFileAsync('python', ['-m', 'python_scraper.run', '--dry-run'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  const dryRunJson = JSON.parse(dryRunOut);
+  assert.equal(dryRunJson.dry_run, true);
+  assert.equal(dryRunJson.collected, 8);
+  assert.equal(dryRunJson.would_keep, 6);
+  assert.equal(dryRunJson.would_filter, 2);
+
+  const { stdout: liveOut } = await execFileAsync(
+    'python',
+    ['-m', 'python_scraper.run', '--api-url', `${base}/api/ingest`, '--api-key', INGEST_KEY],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+  assert.match(liveOut, /created=6/);
+  assert.match(liveOut, /filtered=2/);
+
+  const pendingEvents = db.prepare("SELECT * FROM events WHERE external_source_id = 'stage1-fixtures' AND status = 'pending'").all();
+  assert.equal(pendingEvents.length, 6);
+  const cancelled = pendingEvents.find(row => row.external_uid === 'fixture-weyburn-cancelled-concert-2027');
+  assert.equal(cancelled.event_status, 'cancelled');
+  assert.equal(cancelled.municipality, 'Weyburn');
+  assert.equal(cancelled.title, 'Weyburn Winter Brass Concert');
+
+  const filteredEvents = db.prepare("SELECT * FROM events WHERE external_source_id = 'stage1-fixtures' AND status = 'filtered'").all();
+  assert.equal(filteredEvents.length, 2);
+  assert.ok(filteredEvents.some(row => row.filter_reason === "blocked word 'buy cheap'"));
+  assert.ok(filteredEvents.some(row => row.filter_reason === 'event is in the past'));
+
+  // Re-running Python collector keeps pending items unchanged without duplicating them.
+  const { stdout: rerunOut } = await execFileAsync(
+    'python',
+    ['-m', 'python_scraper.run', '--api-url', `${base}/api/ingest`, '--api-key', INGEST_KEY],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+  assert.match(rerunOut, /created=0/);
+  assert.match(rerunOut, /unchanged=6/);
+
+  // Dedup fingerprint prevents duplicate ingestion from a different source_url/source_id.
+  const dupResponse = await fetch(base + '/api/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+    body: JSON.stringify({
+      title: 'Estevan Woodlawn Winter Lantern Walk',
+      start_time: '2027-02-13T18:30',
+      municipality: 'Estevan',
+      source_name: 'Alternate Source',
+      source_url: 'https://example.org/alternate/lantern-walk',
+    }),
+  });
+  assert.equal(dupResponse.status, 200);
+  assert.equal((await dupResponse.json()).duplicate, 1);
+
+  // PoliteFetcher enforces the hard denylist for discoverestevan.com and gwevents.ca.
+  const { stdout: denylistCheck } = await execFileAsync(
+    'python',
+    [
+      '-c',
+      "from python_scraper.fetcher import PoliteFetcher, BlockedDomainError\nf = PoliteFetcher()\nfor u in ('https://discoverestevan.com/events', 'https://estevan.gwevents.ca/'):\n  try:\n    f.fetch_text(u)\n    raise SystemExit(2)\n  except BlockedDomainError:\n    pass\nprint('blocked-ok')",
+    ],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+  assert.match(denylistCheck, /blocked-ok/);
 });
 
 test('rate limit failures return the same JSON error shape', async () => {

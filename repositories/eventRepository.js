@@ -1,38 +1,100 @@
 import { db } from '../db.js';
 
-const editable = ['title', 'description', 'start_time', 'end_time', 'location', 'address', 'category', 'contact_name', 'contact_phone', 'contact_email', 'photo_url'];
+const editable = [
+  'title', 'description', 'start_time', 'end_time', 'location', 'address',
+  'municipality', 'province_code', 'attendance_mode', 'virtual_url',
+  'category', 'event_status', 'rrule', 'timezone', 'dedup_fingerprint',
+  'contact_name', 'contact_phone', 'contact_email', 'photo_url',
+  'external_source_id', 'external_uid', 'license_type',
+];
 
 export function getEvent(id) {
-  const params = [id];
-  return db.prepare('SELECT * FROM events WHERE id = ?').get(...params);
+  return db.prepare('SELECT * FROM events WHERE id = ?').get(id);
 }
 
-export function listEvents({ status, q, category }) {
-  const params = [status, q, `%${q}%`, `%${q}%`, category, category];
+export function listEvents({ status, q = '', category = '', town = '' }) {
+  const like = `%${q}%`;
   return db.prepare(`SELECT * FROM events WHERE status = ?
-    AND (? = '' OR title LIKE ? OR location LIKE ?)
-    AND (? = '' OR category = ?) ORDER BY start_time, id`).all(...params);
+    AND (? = '' OR title LIKE ? OR COALESCE(description, '') LIKE ? OR COALESCE(location, '') LIKE ? OR COALESCE(municipality, '') LIKE ?)
+    AND (? = '' OR category = ?)
+    AND (? = '' OR LOWER(COALESCE(municipality, '')) = LOWER(?))
+    ORDER BY start_time, id`).all(status, q, like, like, like, like, category, category, town, town);
 }
 
-export function createEvent(event, source) {
-  const params = [...editable.map(key => event[key] ?? null), source.name, source.url];
-  const result = db.prepare(`INSERT INTO events (
-    title, description, start_time, end_time, location, address, category,
-    contact_name, contact_phone, contact_email, photo_url, source_name, source_url
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...params);
+export function createEvent(event, source, initialStatus = 'pending', filterReason = null) {
+  const cols = [...editable, 'source_name', 'source_url', 'status', 'filter_reason'];
+  const placeholders = cols.map(() => '?').join(', ');
+  const params = [
+    ...editable.map(key => event[key] ?? null),
+    source.name,
+    source.url,
+    initialStatus,
+    filterReason,
+  ];
+  const result = db.prepare(`INSERT INTO events (${cols.join(', ')}) VALUES (${placeholders})`).run(...params);
   return Number(result.lastInsertRowid);
 }
 
+export function createFilteredEvent(raw, source, reason) {
+  const result = db.prepare(`INSERT OR IGNORE INTO events (
+    title, description, start_time, end_time, location, address,
+    municipality, province_code, attendance_mode, virtual_url,
+    category, event_status, rrule, timezone, dedup_fingerprint,
+    source_name, source_url, external_source_id, external_uid, license_type,
+    status, filter_reason
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'filtered', ?)`).run(
+    String(raw.title || '(untitled)').slice(0, 300),
+    raw.description ? String(raw.description).slice(0, 10000) : null,
+    String(raw.start_time || '1970-01-01T00:00').slice(0, 32),
+    raw.end_time ? String(raw.end_time).slice(0, 32) : null,
+    raw.location ? String(raw.location).slice(0, 300) : null,
+    raw.address ? String(raw.address).slice(0, 300) : null,
+    raw.municipality ? String(raw.municipality).slice(0, 120) : null,
+    (raw.province_code && /^[A-Za-z]{2}$/.test(String(raw.province_code)) ? String(raw.province_code).toUpperCase() : 'SK'),
+    ['offline', 'online', 'mixed'].includes(raw.attendance_mode) ? raw.attendance_mode : 'offline',
+    raw.virtual_url ? String(raw.virtual_url).slice(0, 2000) : null,
+    raw.category ? String(raw.category).slice(0, 64) : 'Other',
+    ['scheduled', 'cancelled', 'postponed', 'rescheduled'].includes(raw.event_status) ? raw.event_status : 'scheduled',
+    raw.rrule ? String(raw.rrule).slice(0, 500) : null,
+    raw.timezone ? String(raw.timezone).slice(0, 64) : 'America/Regina',
+    raw.dedup_fingerprint ? String(raw.dedup_fingerprint).slice(0, 128) : null,
+    source.name,
+    source.url,
+    raw.external_source_id ? String(raw.external_source_id).slice(0, 300) : null,
+    raw.external_uid ? String(raw.external_uid).slice(0, 300) : null,
+    ['first_party_submission', 'written_partner_agreement', 'open_municipal_feed'].includes(raw.license_type) ? raw.license_type : null,
+    String(reason || 'filtered').slice(0, 500),
+  );
+  return Number(result.lastInsertRowid) || null;
+}
+
 export function updateEvent(id, event) {
+  const assignments = editable.map(key => `${key} = ?`).join(', ');
   const params = [...editable.map(key => event[key] ?? null), id];
-  return db.prepare(`UPDATE events SET title = ?, description = ?, start_time = ?, end_time = ?,
-    location = ?, address = ?, category = ?, contact_name = ?, contact_phone = ?,
-    contact_email = ?, photo_url = ? WHERE id = ?`).run(...params).changes;
+  return db.prepare(`UPDATE events SET ${assignments} WHERE id = ?`).run(...params).changes;
 }
 
 export function reviewEvent(id, status, notes, reviewedAt) {
-  const params = [status, notes, reviewedAt, id];
-  return db.prepare('UPDATE events SET status = ?, review_notes = ?, reviewed_at = ? WHERE id = ?').run(...params).changes;
+  return db.prepare('UPDATE events SET status = ?, review_notes = ?, reviewed_at = ? WHERE id = ?')
+    .run(status, notes, reviewedAt, id).changes;
+}
+
+export function findByDedupFingerprint(fingerprint, excludeId = null) {
+  if (!fingerprint) return [];
+  if (excludeId != null) {
+    return db.prepare(`SELECT id, title, start_time, municipality, location, status
+      FROM events WHERE dedup_fingerprint = ? AND status IN ('approved','pending') AND id != ?
+      ORDER BY id`).all(fingerprint, excludeId);
+  }
+  return db.prepare(`SELECT id, title, start_time, municipality, location, status
+    FROM events WHERE dedup_fingerprint = ? AND status IN ('approved','pending')
+    ORDER BY id`).all(fingerprint);
+}
+
+export function findByExternalUid(externalSourceId, externalUid) {
+  if (!externalSourceId || !externalUid) return null;
+  return db.prepare('SELECT * FROM events WHERE external_source_id = ? AND external_uid = ? LIMIT 1')
+    .get(externalSourceId, externalUid);
 }
 
 // Called inside the service's archive transaction, including its selection read.
@@ -40,8 +102,7 @@ export function archiveEvents(ids) {
   let archived = 0;
   const statement = db.prepare('UPDATE events SET status = ? WHERE id = ? AND status = ?');
   for (const id of ids) {
-    const params = ['archived', id, 'approved'];
-    archived += statement.run(...params).changes;
+    archived += statement.run('archived', id, 'approved').changes;
   }
   return archived;
 }
@@ -60,48 +121,42 @@ export function transaction(operation) {
 }
 
 export function getSourceEvent(sourceName, sourceId) {
-  const params = [sourceName, sourceId];
-  return db.prepare('SELECT * FROM source_events WHERE source_name = ? AND source_id = ?').get(...params);
+  return db.prepare('SELECT * FROM source_events WHERE source_name = ? AND source_id = ?').get(sourceName, sourceId);
 }
 
 export function findLegacyEvent(sourceName, url) {
-  const params = [sourceName, url, 1];
-  return db.prepare('SELECT id FROM events WHERE source_name = ? AND source_url = ? ORDER BY id LIMIT ?').get(...params);
+  return db.prepare('SELECT id FROM events WHERE source_name = ? AND source_url = ? ORDER BY id LIMIT ?').get(sourceName, url, 1);
 }
 
 export function proposeSourceUpdate(sourceName, sourceId, proposed, checkedAt) {
-  const params = [proposed, checkedAt, sourceName, sourceId];
-  db.prepare('UPDATE source_events SET proposed = ?, checked_at = ? WHERE source_name = ? AND source_id = ?').run(...params);
+  db.prepare('UPDATE source_events SET proposed = ?, checked_at = ? WHERE source_name = ? AND source_id = ?')
+    .run(proposed, checkedAt, sourceName, sourceId);
 }
 
 export function createSourceEvent(sourceName, sourceId, eventId, snapshot, proposed, checkedAt) {
-  const params = [sourceName, sourceId, eventId, snapshot, proposed, checkedAt];
   db.prepare(`INSERT INTO source_events (source_name, source_id, event_id, snapshot, proposed, checked_at)
-    VALUES (?, ?, ?, ?, ?, ?)`).run(...params);
+    VALUES (?, ?, ?, ?, ?, ?)`).run(sourceName, sourceId, eventId, snapshot, proposed, checkedAt);
 }
 
 export function acknowledgeSourceUpdate(sourceName, sourceId) {
-  const params = [null, sourceName, sourceId];
-  db.prepare('UPDATE source_events SET snapshot = proposed, proposed = ? WHERE source_name = ? AND source_id = ?').run(...params);
+  db.prepare('UPDATE source_events SET snapshot = proposed, proposed = ? WHERE source_name = ? AND source_id = ?')
+    .run(null, sourceName, sourceId);
 }
 
 export function listSourceChanges() {
-  const params = [null];
   return db.prepare(`SELECT s.*, e.title FROM source_events s
-    JOIN events e ON e.id = s.event_id WHERE proposed IS NOT ?`).all(...params);
+    JOIN events e ON e.id = s.event_id WHERE proposed IS NOT ?`).all(null);
 }
 
 export function listScrapeRuns() {
-  const params = [20];
-  return db.prepare('SELECT * FROM scrape_runs ORDER BY id DESC LIMIT ?').all(...params);
+  return db.prepare('SELECT * FROM scrape_runs ORDER BY id DESC LIMIT ?').all(20);
 }
 
 export function startScrapeRun(sourceName, startedAt) {
-  const params = [sourceName, startedAt];
-  return db.prepare('INSERT INTO scrape_runs (source_name, started_at) VALUES (?, ?)').run(...params).lastInsertRowid;
+  return db.prepare('INSERT INTO scrape_runs (source_name, started_at) VALUES (?, ?)').run(sourceName, startedAt).lastInsertRowid;
 }
 
 export function finishScrapeRun(id, finishedAt, counts, error) {
-  const params = [finishedAt, counts.added, counts.updated, counts.skipped, error, id];
-  db.prepare('UPDATE scrape_runs SET finished_at = ?, added = ?, updated = ?, skipped = ?, error = ? WHERE id = ?').run(...params);
+  db.prepare('UPDATE scrape_runs SET finished_at = ?, added = ?, updated = ?, skipped = ?, error = ? WHERE id = ?')
+    .run(finishedAt, counts.added, counts.updated, counts.skipped, error, id);
 }

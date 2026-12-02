@@ -10,8 +10,14 @@ import { SQLiteSessions } from './repositories/sessionRepository.js';
 import { createEventRoutes } from './routes/eventRoutes.js';
 import { createSessionRoutes } from './routes/sessionRoutes.js';
 import { uploadDirectory } from './services/images.js';
+import { passwordMatches } from './services/sessionService.js';
 
-export function createApp({ adminPassword, sessionSecret, production = false }) {
+export function createApp({
+  adminPassword,
+  sessionSecret,
+  ingestApiKey = process.env.INGEST_API_KEY,
+  production = false,
+}) {
   if (!adminPassword || !sessionSecret) throw new Error('Reviewer password and session secret are required');
   initDb();
   const app = express();
@@ -38,10 +44,18 @@ export function createApp({ adminPassword, sessionSecret, production = false }) 
     if (!req.session.admin) return res.status(401).json({ error: 'Sign in as a reviewer' });
     next();
   };
+  const requireIngestKey = (req, res, next) => {
+    if (!ingestApiKey) return res.status(503).json({ error: 'Ingest API key is not configured' });
+    const provided = req.get('x-ingest-key') || '';
+    if (!provided || !passwordMatches(provided, ingestApiKey)) {
+      return res.status(401).json({ error: 'Invalid or missing ingest API key' });
+    }
+    next();
+  };
   const loginLimit = rateLimit({ windowMs: 15 * 60000, limit: 10, message: { error: 'Too many login attempts. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   const submissionLimit = rateLimit({ windowMs: 15 * 60000, limit: 20, message: { error: 'Too many submissions. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   app.use('/api', createSessionRoutes({ adminPassword, loginLimit }));
-  app.use('/api', createEventRoutes({ requireAdmin, submissionLimit }));
+  app.use('/api', createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit }));
   app.use('/uploads', express.static(uploadDirectory));
   app.get('/vendor/fullcalendar.js', (req, res) => res.sendFile(fileURLToPath(new URL('./node_modules/fullcalendar/index.global.min.js', import.meta.url))));
   app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
@@ -63,11 +77,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   }
   const adminPassword = process.env.ADMIN_PASSWORD || randomBytes(18).toString('base64url');
   const sessionSecret = process.env.SESSION_SECRET || randomBytes(32).toString('hex');
-  const app = createApp({ adminPassword, sessionSecret, production });
+  const ingestApiKey = process.env.INGEST_API_KEY || randomBytes(24).toString('base64url');
+  const app = createApp({ adminPassword, sessionSecret, ingestApiKey, production });
   const port = Number(process.env.PORT || 3000);
   const server = app.listen(port, process.env.HOST || '127.0.0.1', () => {
     console.log(`Calendar running at http://localhost:${port}`);
     if (!process.env.ADMIN_PASSWORD) console.log(`Local reviewer password: ${adminPassword}`);
+    if (!process.env.INGEST_API_KEY) console.log(`Local ingest API key: ${ingestApiKey}`);
   });
   function shutdown() {
     server.close(() => { db.close(); process.exit(0); });
