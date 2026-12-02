@@ -1,4 +1,4 @@
-# Development Log — Community Calendar Prototype (`js-playground`)
+# Development Log, Community Calendar Prototype
 
 ## Session 1 — Environment Setup & Cold Storage Schema
 - **Goal:** Configure local Node.js runtime and prepare database schema for historical archiving.
@@ -64,3 +64,18 @@ Work completed on November 11, 2026 (America/Regina), building on `js-playground
 - Live local scraping sources, individual reviewer accounts, recurring-event editing, scheduled imports, notifications and deployment configuration still need implementation.
 - The current importer uses an offline sample. Reviewer access uses a shared password. Uploaded-image retention and cleanup need an operational policy.
 - GitHub Actions results will be available after publication; local checks are the verification recorded here.
+
+## Session 5, one-ring branch (December 1, 2026)
+
+Combined the JavaScript app (Codex), Eric's Python backend and py-playground into one branch.
+
+- The JavaScript web app owns the database. Python only scrapes.
+- Added `POST /api/ingest`, protected by `INGEST_TOKEN`. The Python scraper sends each source's events there.
+- Retired the Flask API (`app.py`, `db.py`) and the JavaScript scraper (`scraper/*.js`, cheerio).
+- Fixed: unknown scraped categories were rejected, now they become Other.
+- Fixed: the Python filter read times as UTC and dropped events in the next 6 hours.
+- Fixed: garbled dash characters in `event.js` and `review.html`.
+- Added a shared `.env.example`, `config.py`, `.gitattributes` for line endings, and a Python job in CI.
+- Tests: 11 JavaScript, 7 Python, plus a manual end to end run (4 sample events sent, wrong token refused, second run added nothing).
+
+Waiting on the scheduled run before adding Golden West tracking and cross source duplicate checks.

@@ -1,3 +1,5 @@
+> **Note (one-ring branch):** This roadmap describes the earlier Flask design. The Flask API was retired. Python now only scrapes and sends events to the JavaScript web app. See the README.
+
 # Python backend web-scripting roadmap
 
 This is the delivery path for the Python role described in the November 5, 2026 class summary. The goal is a reliable, demonstrable community calendar that Discovery Estevan can evaluate and local partners can trust.
