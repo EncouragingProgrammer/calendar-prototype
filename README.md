@@ -39,13 +39,13 @@ flowchart LR
 Prerequisites: **Node.js >= 22.13** and **Python 3.10+**.
 
 ```bash
-git clone <repo-url>
+git clone -b feat/hybrid-clean-room https://github.com/EncouragingProgrammer/calendar-prototype.git
 cd calendar-prototype
 npm install
 npm start
 ```
 
-On first run (outside CI/production), `npm start` automatically creates `.env` from `.env.example` via `scripts/ensure-env.js`, starts the app at `http://localhost:3000`, and prints a temporary local reviewer password and ingest key in the terminal when not set in `.env`.
+On first run (outside CI/production), starting the server automatically creates `.env` from `.env.example` via [scripts/ensure-env.js](scripts/ensure-env.js), serves the calendar at [http://localhost:3000](http://localhost:3000), and prints a temporary local reviewer password and ingest key in the terminal when not already set in `.env`.
 
 Optional PDF extractor enhancements (core collectors run on Python 3 stdlib without extra installs):
 
@@ -55,7 +55,7 @@ pip install -r python_scraper/requirements.txt
 
 ### Test in Browser (GitHub Codespaces)
 
-To test the app in your browser with zero local installation, open the repository in **GitHub Codespaces** (configured in [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) with **Node.js 22**, **Python 3.11**, automatic `npm install`, and forwarded port `3000`), then run:
+To test the app in your browser with zero local installation, open the [repository](https://github.com/EncouragingProgrammer/calendar-prototype) in **GitHub Codespaces** (configured in [.devcontainer/devcontainer.json](.devcontainer/devcontainer.json) with **Node.js 22**, **Python 3.11**, automatic package installation, and forwarded port `3000`), then start the app:
 
 ```bash
 npm start
@@ -96,7 +96,12 @@ Before deploying publicly behind HTTPS (e.g., Render, Railway, Fly.io, Nginx, or
    - Keep `python_scraper/sources/sources.example.json` disabled (`"enabled": false` on all entries).
    - Maintain your deployment's authorized feed list in a separate untracked/mounted JSON file and point `SCRAPER_SOURCES_CONFIG` to it, plus optional `SCRAPER_HEALTH_PATH` on persistent storage for 3-error circuit-breaker tracking.
 4. **Backups & Upgrades:**
-   - Download consistent hot SQLite snapshots anytime from `/review.html` (`GET /api/admin/backup`) or CLI (`npm run backup`), and copy `UPLOAD_DIR` alongside the `.db` file.
+   - Download consistent hot SQLite snapshots anytime from `/review.html` (`GET /api/admin/backup`) or copy `UPLOAD_DIR` alongside the `.db` file after running the CLI backup script:
+
+```bash
+npm run backup
+```
+
    - Schema migrations (`db.js`) run automatically and idempotently on startup (`PRAGMA user_version = 3` plus `scrape_runs.skipped_details_json`).
 
 ## Directory Layout
