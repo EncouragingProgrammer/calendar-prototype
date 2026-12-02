@@ -1,6 +1,13 @@
 # `python_scraper/` — Clean-Room Southeast Saskatchewan Event Collector
 
-This package uses **Python 3 standard library modules only** (zero `pip install` dependencies required). It collects events from verified municipal, library, recreation, and community partner feeds (`.ics` and Schema.org JSON-LD), normalizes them to the Express API schema, and submits batches to `POST /api/ingest` where valid events enter the `pending` moderation queue.
+This package uses **Python 3 standard library modules only** (zero `pip install` dependencies required). It collects events from verified municipal, library, recreation, and community partner feeds across Southeast Saskatchewan using four supported formats (`ics`, `jsonld`, `tribe_json`, and `auto` webpage discovery), normalizes them to the Express API schema, and submits batches to `POST /api/ingest` where valid events enter the `pending` moderation queue.
+
+## Supported Formats
+
+- `ics` — Direct RFC 5545 iCalendar (`.ics`) feeds.
+- `jsonld` — Schema.org `Event` `<script type="application/ld+json">` extraction (including `@graph` and nested lists).
+- `tribe_json` — WordPress "The Events Calendar" REST API (`/wp-json/tribe/events/v1/events`).
+- `auto` — Auto-detects `.ics`, `tribe_json`, or discovers `<link rel="alternate" type="text/calendar">` / `.ics` links and embedded JSON-LD from an HTML page.
 
 ## Usage
 

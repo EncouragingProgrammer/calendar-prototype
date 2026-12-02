@@ -1,12 +1,15 @@
 import { chromium } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const directory = mkdtempSync(join(tmpdir(), 'calendar-browser-'));
 process.env.DATABASE_PATH = join(directory, 'browser.db');
 process.env.UPLOAD_DIR = join(directory, 'uploads');
+process.env.SCRAPER_SOURCES_CONFIG = join(repoRoot, 'python_scraper', 'sources', 'sources.example.json');
 const { createApp } = await import('../app.js');
 const { db } = await import('../db.js');
 const server = createApp({

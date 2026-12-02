@@ -98,6 +98,14 @@ export function ingestEvent(raw) {
     category: classifyCategory(raw),
   };
   const event = validateEvent(prepared);
+  if (typeof raw.photo_url === 'string' && /^https?:\/\//i.test(raw.photo_url.trim())) {
+    try {
+      new URL(raw.photo_url.trim());
+      event.photo_url = raw.photo_url.trim().slice(0, 2000);
+    } catch {
+      // Ignore invalid external image URLs on automated ingest.
+    }
+  }
   const sourceName = text(raw.source_name, 'source_name', 300, true);
   const url = text(raw.source_url, 'source_url', 2000, true);
   if (!/^https?:\/\//.test(url)) throw invalid('Source URL must use HTTP or HTTPS');
@@ -173,6 +181,14 @@ export function ingestBatch(payload) {
         category: classifyCategory(raw),
       };
       const event = validateEvent(prepared);
+      if (typeof raw.photo_url === 'string' && /^https?:\/\//i.test(raw.photo_url.trim())) {
+        try {
+          new URL(raw.photo_url.trim());
+          event.photo_url = raw.photo_url.trim().slice(0, 2000);
+        } catch {
+          // Ignore invalid external image URLs on automated ingest.
+        }
+      }
       const sourceId = text(raw.source_id || raw.external_uid || rawUrl, 'source_id', 2000, true);
       const snapshot = JSON.stringify(event);
       const now = new Date().toISOString();

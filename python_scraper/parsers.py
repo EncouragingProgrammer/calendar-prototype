@@ -1,11 +1,110 @@
-"""Structured Schema.org Event JSON-LD and RFC 5545 .ics parsers (stdlib only)."""
+"""Structured Schema.org JSON-LD, RFC 5545 .ics, Tribe REST JSON, and HTML feed discovery parsers (stdlib only)."""
 
 from datetime import datetime, timedelta, timezone
+import html
 from html.parser import HTMLParser
 import json
 import re
+import urllib.parse
 
 REGINA_TZ = timezone(timedelta(hours=-6), name="America/Regina")
+
+# Order "RM of Estevan" before "Estevan" so rural municipality names are not truncated.
+KNOWN_MUNICIPALITIES = (
+    "RM of Estevan",
+    "Estevan",
+    "Weyburn",
+    "Bienfait",
+    "Macoun",
+    "Ocean Man First Nation",
+    "Lampman",
+    "Midale",
+    "Torquay",
+    "Benson",
+    "Oxbow",
+    "Alameda",
+    "Carnduff",
+    "Stoughton",
+    "Carlyle",
+)
+
+_RM_ESTEVAN_ALIASES = (
+    "rm of estevan",
+    "r.m. of estevan",
+    "rural municipality of estevan",
+)
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self._parts = []
+
+    def handle_starttag(self, tag, attrs):
+        del attrs
+        if tag.lower() in {"p", "br", "li", "div", "tr"}:
+            self._parts.append(" ")
+
+    def handle_data(self, data):
+        self._parts.append(data)
+
+    def get_text(self):
+        return re.sub(r"\s+", " ", html.unescape("".join(self._parts))).strip()
+
+
+def clean_html_text(value):
+    """Strip HTML tags and decode HTML entities into clean single-spaced plain text."""
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    if "<" in raw and ">" in raw:
+        parser = _TextExtractor()
+        parser.feed(raw)
+        parser.close()
+        cleaned = parser.get_text()
+    else:
+        cleaned = re.sub(r"\s+", " ", html.unescape(raw)).strip()
+    return cleaned or None
+
+
+def normalize_province_code(value, default="SK"):
+    """Normalize province names like 'Saskatchewan' or 'Sask.' into ISO 2-letter codes."""
+    raw = (value or "").strip()
+    if not raw:
+        return default
+    lowered = raw.lower().rstrip(".")
+    if lowered in {"sk", "sask", "saskatchewan"}:
+        return "SK"
+    letters = re.sub(r"[^A-Za-z]", "", raw).upper()
+    if len(letters) == 2:
+        return letters
+    return default
+
+
+def extract_municipality(municipality=None, location=None, address=None):
+    """Resolve canonical Southeast Saskatchewan municipality name when present."""
+    explicit = clean_html_text(municipality)
+    if explicit:
+        lowered = explicit.lower()
+        if any(alias in lowered for alias in _RM_ESTEVAN_ALIASES):
+            return "RM of Estevan"
+        for known in KNOWN_MUNICIPALITIES:
+            if lowered == known.lower():
+                return known
+        for known in KNOWN_MUNICIPALITIES:
+            if re.search(rf"\b{re.escape(known.lower())}\b", lowered):
+                return known
+        return explicit
+
+    haystack = f"{location or ''} {address or ''}".lower()
+    if any(alias in haystack for alias in _RM_ESTEVAN_ALIASES):
+        return "RM of Estevan"
+    for known in KNOWN_MUNICIPALITIES:
+        if re.search(rf"\b{re.escape(known.lower())}\b", haystack):
+            return known
+    return None
 
 
 class _JsonLdScriptParser(HTMLParser):
@@ -34,19 +133,71 @@ class _JsonLdScriptParser(HTMLParser):
                 self.blocks.append(raw)
 
 
-def _iter_event_nodes(payload):
+class _HtmlFeedDiscoveryParser(HTMLParser):
+    def __init__(self, page_url):
+        super().__init__()
+        self.page_url = page_url
+        self.feeds = []
+        self._seen = set()
+
+    def _add_feed(self, href):
+        raw = (href or "").strip()
+        if not raw or raw.startswith(("#", "javascript:", "mailto:")):
+            return
+        resolved = urllib.parse.urljoin(self.page_url, raw)
+        if resolved not in self._seen:
+            self._seen.add(resolved)
+            self.feeds.append(resolved)
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        tag_lower = tag.lower()
+        href = attr_map.get("href", "")
+        if not href:
+            return
+        if tag_lower == "link":
+            rel = attr_map.get("rel", "").lower()
+            ctype = attr_map.get("type", "").lower()
+            if "alternate" in rel and ("text/calendar" in ctype or "application/ics" in ctype):
+                self._add_feed(href)
+        elif tag_lower == "a":
+            path_lower = urllib.parse.urlparse(href).path.lower()
+            if path_lower.endswith(".ics") or "ical=1" in href.lower():
+                self._add_feed(href)
+
+
+def discover_html_feeds(html_text, page_url):
+    """Discover alternate/download .ics calendar feed URLs linked from an HTML page."""
+    parser = _HtmlFeedDiscoveryParser(page_url)
+    parser.feed(html_text)
+    parser.close()
+    return parser.feeds
+
+
+def _iter_event_nodes(payload, seen=None):
+    if seen is None:
+        seen = set()
     if isinstance(payload, list):
         for item in payload:
-            yield from _iter_event_nodes(item)
+            yield from _iter_event_nodes(item, seen)
         return
     if not isinstance(payload, dict):
         return
-    if "@graph" in payload:
-        yield from _iter_event_nodes(payload["@graph"])
+
+    node_id = id(payload)
+    if node_id in seen:
+        return
+    seen.add(node_id)
+
     node_type = payload.get("@type")
     types = node_type if isinstance(node_type, list) else [node_type]
-    if any(isinstance(t, str) and "Event" in t for t in types):
+    is_event = any(isinstance(t, str) and "Event" in t and "EventSeries" not in t for t in types)
+    if is_event and (payload.get("name") or payload.get("startDate")):
         yield payload
+
+    for key, value in payload.items():
+        if isinstance(value, (dict, list)) and key != "location":
+            yield from _iter_event_nodes(value, seen)
 
 
 def _map_schema_status(value):
@@ -77,44 +228,84 @@ def _extract_location(loc):
     if isinstance(loc, list):
         loc = next((item for item in loc if isinstance(item, dict)), loc[0] if loc else None)
     if isinstance(loc, str):
-        return {"location": loc, "address": None, "municipality": None, "virtual_url": None}
+        text = clean_html_text(loc)
+        return {
+            "location": text,
+            "address": None,
+            "municipality": extract_municipality(None, text, None),
+            "province_code": "SK",
+            "virtual_url": None,
+        }
     if not isinstance(loc, dict):
-        return {"location": None, "address": None, "municipality": None, "virtual_url": None}
+        return {
+            "location": None,
+            "address": None,
+            "municipality": None,
+            "province_code": "SK",
+            "virtual_url": None,
+        }
 
     loc_type = str(loc.get("@type") or "")
     if "VirtualLocation" in loc_type:
         return {
-            "location": loc.get("name") or "Online",
+            "location": clean_html_text(loc.get("name")) or "Online",
             "address": None,
             "municipality": None,
+            "province_code": "SK",
             "virtual_url": loc.get("url"),
         }
 
+    name = clean_html_text(loc.get("name"))
     addr = loc.get("address")
     if isinstance(addr, dict):
-        street = addr.get("streetAddress")
-        city = addr.get("addressLocality")
-        region = addr.get("addressRegion")
-        postal = addr.get("postalCode")
+        street = clean_html_text(addr.get("streetAddress"))
+        city = clean_html_text(addr.get("addressLocality"))
+        region = normalize_province_code(addr.get("addressRegion"))
+        postal = clean_html_text(addr.get("postalCode"))
         parts = [p for p in (street, city, region, postal) if p]
+        address_str = ", ".join(parts) if parts else None
         return {
-            "location": loc.get("name"),
-            "address": ", ".join(parts) if parts else None,
-            "municipality": city,
+            "location": name,
+            "address": address_str,
+            "municipality": extract_municipality(city, name, address_str),
+            "province_code": region,
             "virtual_url": None,
         }
+    addr_str = clean_html_text(addr) if isinstance(addr, str) else None
     return {
-        "location": loc.get("name"),
-        "address": addr if isinstance(addr, str) else None,
-        "municipality": None,
+        "location": name,
+        "address": addr_str,
+        "municipality": extract_municipality(None, name, addr_str),
+        "province_code": "SK",
         "virtual_url": None,
     }
+
+
+def _extract_image_url(image_val):
+    if isinstance(image_val, list):
+        image_val = image_val[0] if image_val else None
+    if isinstance(image_val, dict):
+        image_val = image_val.get("url") or image_val.get("contentUrl")
+    if isinstance(image_val, str) and image_val.strip().startswith(("http://", "https://")):
+        return image_val.strip()
+    return None
+
+
+def _extract_organizer_name(org_val):
+    if isinstance(org_val, list):
+        org_val = org_val[0] if org_val else None
+    if isinstance(org_val, dict):
+        return clean_html_text(org_val.get("name"))
+    if isinstance(org_val, str):
+        return clean_html_text(org_val)
+    return None
 
 
 def parse_jsonld_events(html_text, default_source_url):
     """Extract Schema.org Event objects from <script type='application/ld+json'> tags."""
     parser = _JsonLdScriptParser()
     parser.feed(html_text)
+    parser.close()
     events = []
 
     for block in parser.blocks:
@@ -129,20 +320,93 @@ def parse_jsonld_events(html_text, default_source_url):
                 attendance_mode = "online"
             events.append(
                 {
-                    "title": node.get("name"),
-                    "description": node.get("description"),
+                    "title": clean_html_text(node.get("name")),
+                    "description": clean_html_text(node.get("description")),
                     "start_time": node.get("startDate"),
                     "end_time": node.get("endDate"),
                     "location": loc_info["location"],
                     "address": loc_info["address"],
                     "municipality": loc_info["municipality"],
+                    "province_code": loc_info["province_code"],
                     "attendance_mode": attendance_mode,
                     "virtual_url": loc_info["virtual_url"],
                     "event_status": _map_schema_status(node.get("eventStatus")),
+                    "photo_url": _extract_image_url(node.get("image")),
+                    "contact_name": _extract_organizer_name(node.get("organizer")),
                     "source_url": node.get("url") or default_source_url,
                     "external_uid": node.get("identifier") or node.get("@id") or node.get("url"),
                 }
             )
+    return events
+
+
+def parse_tribe_json_events(json_text, default_source_url):
+    """Parse WordPress 'The Events Calendar' (/wp-json/tribe/events/v1/events) payloads."""
+    payload = json.loads(json_text)
+    if isinstance(payload, dict):
+        items = payload.get("events", [])
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        return []
+    if not isinstance(items, list):
+        return []
+
+    events = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        venue = item.get("venue")
+        location = None
+        address = None
+        municipality = None
+        province_code = "SK"
+        if isinstance(venue, dict) and venue:
+            location = clean_html_text(venue.get("venue"))
+            street = clean_html_text(venue.get("address"))
+            city = clean_html_text(venue.get("city"))
+            province_code = normalize_province_code(
+                venue.get("province") or venue.get("stateprovince")
+            )
+            postal = clean_html_text(venue.get("zip"))
+            addr_parts = [p for p in (street, city, province_code, postal) if p]
+            address = ", ".join(addr_parts) if addr_parts else None
+            municipality = extract_municipality(city, location, address)
+
+        categories = item.get("categories") or []
+        cat_name = None
+        if isinstance(categories, list) and categories:
+            first_cat = categories[0]
+            if isinstance(first_cat, dict):
+                cat_name = clean_html_text(first_cat.get("name"))
+            elif isinstance(first_cat, str):
+                cat_name = clean_html_text(first_cat)
+
+        website = (item.get("website") or "").strip() or None
+        is_virtual = bool(item.get("is_virtual"))
+        virtual_url = item.get("virtual_url") or (website if is_virtual else None)
+        attendance_mode = "online" if is_virtual and not location else ("mixed" if is_virtual else "offline")
+
+        events.append(
+            {
+                "title": clean_html_text(item.get("title")),
+                "description": clean_html_text(item.get("description") or item.get("excerpt")),
+                "start_time": item.get("start_date"),
+                "end_time": item.get("end_date"),
+                "timezone": item.get("timezone") or "America/Regina",
+                "location": location,
+                "address": address,
+                "municipality": municipality,
+                "province_code": province_code,
+                "attendance_mode": attendance_mode,
+                "virtual_url": virtual_url,
+                "category": cat_name,
+                "photo_url": _extract_image_url(item.get("image")),
+                "contact_name": _extract_organizer_name(item.get("organizer")),
+                "source_url": item.get("url") or default_source_url,
+                "external_uid": str(item.get("global_id") or item.get("id") or item.get("url") or ""),
+            }
+        )
     return events
 
 

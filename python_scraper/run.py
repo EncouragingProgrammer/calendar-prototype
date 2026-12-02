@@ -12,11 +12,11 @@ if _PACKAGE_PARENT not in sys.path:
     sys.path.insert(0, _PACKAGE_PARENT)
 
 from python_scraper.client import IngestClient, format_summary
-from python_scraper.fetcher import PoliteFetcher
+from python_scraper.fetcher import BlockedDomainError, PoliteFetcher
 from python_scraper.filters import keep_event
 from python_scraper.normalizer import normalize_event
 from python_scraper.parsers import parse_ics_events, parse_jsonld_events
-from python_scraper.sources import inspect_feed_sources, load_sources
+from python_scraper.sources import inspect_feed_sources
 
 
 class _LocalFixtureSource:
@@ -24,6 +24,8 @@ class _LocalFixtureSource:
 
     NAME = "Stage 1 Southeast SK Fixtures"
     SOURCE_ID = "stage1-fixtures"
+    MUNICIPALITY = ""
+    FORMAT = "auto"
     LICENSE_TYPE = "open_municipal_feed"
 
     def __init__(self, fixture_dir):
@@ -98,6 +100,7 @@ def run_collection(
                         "duplicates": 0,
                         "filtered": 0,
                         "errors": [],
+                        "sources": [],
                         "message": "Collector ran: 0 active feeds configured (enable feeds in python_scraper/sources/sources.json or SCRAPER_SOURCES_CONFIG).",
                     }
                 )
@@ -112,17 +115,43 @@ def run_collection(
 
     fetcher = PoliteFetcher(cache_path=cache_path)
     all_normalized = []
+    source_reports = []
     source_failures = 0
     local_kept = 0
     local_filtered = 0
 
     for source in sources_to_run:
+        report = {
+            "source_id": getattr(source, "SOURCE_ID", ""),
+            "name": source.NAME,
+            "municipality": getattr(source, "MUNICIPALITY", ""),
+            "format": getattr(source, "FORMAT", getattr(source, "FEED_TYPE", "auto")),
+            "status": "ok",
+            "fetched": 0,
+            "kept": 0,
+            "filtered": 0,
+            "notice": None,
+        }
         try:
             raw_events = source.collect(fetcher)
+        except BlockedDomainError as exc:
+            source_failures += 1
+            report["status"] = "blocked"
+            report["notice"] = str(exc)
+            source_reports.append(report)
+            print(f"[BLOCKED] Source '{source.NAME}': {exc}", file=sys.stderr)
+            continue
         except Exception as exc:
             source_failures += 1
+            report["status"] = "error"
+            report["notice"] = str(exc)
+            source_reports.append(report)
             print(f"[ERROR] Source '{source.NAME}' failed: {exc}", file=sys.stderr)
             continue
+
+        report["fetched"] = len(raw_events)
+        if not raw_events:
+            report["status"] = "empty"
 
         for raw in raw_events:
             normalized = normalize_event(
@@ -134,13 +163,17 @@ def run_collection(
             keep, reason = keep_event(normalized)
             if keep:
                 local_kept += 1
+                report["kept"] += 1
             else:
                 local_filtered += 1
+                report["filtered"] += 1
                 print(
                     f"[FILTER] {normalized.get('title')!r}: {reason}",
                     file=sys.stderr,
                 )
             all_normalized.append(normalized)
+
+        source_reports.append(report)
 
     if dry_run:
         output = {
@@ -148,6 +181,7 @@ def run_collection(
             "collected": len(all_normalized),
             "would_keep": local_kept,
             "would_filter": local_filtered,
+            "sources": source_reports,
             "events": all_normalized,
         }
         print(json.dumps(output, indent=2))
@@ -173,6 +207,7 @@ def run_collection(
                         "duplicates": 0,
                         "filtered": 0,
                         "errors": [],
+                        "sources": source_reports,
                         "message": message,
                     }
                 )
@@ -215,6 +250,7 @@ def run_collection(
                     "duplicates": duplicates,
                     "filtered": filtered,
                     "errors": errors,
+                    "sources": source_reports,
                     "message": message,
                 }
             )

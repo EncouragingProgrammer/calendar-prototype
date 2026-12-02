@@ -5,15 +5,13 @@ import hashlib
 import re
 
 from python_scraper.filters import classify_category, extract_event_status
+from python_scraper.parsers import (
+    KNOWN_MUNICIPALITIES,
+    extract_municipality,
+    normalize_province_code,
+)
 
 REGINA_TZ = timezone(timedelta(hours=-6), name="America/Regina")
-KNOWN_MUNICIPALITIES = (
-    "Estevan",
-    "Weyburn",
-    "Bienfait",
-    "Macoun",
-    "Ocean Man First Nation",
-)
 
 _STATUS_PREFIX_RE = re.compile(
     r"^\s*(?:\[(?:cancelled|canceled|postponed|rescheduled)\]|"
@@ -24,18 +22,7 @@ _STATUS_PREFIX_RE = re.compile(
 
 def normalize_municipality(municipality=None, location=None, address=None):
     """Resolve canonical Southeast Saskatchewan municipality name when present."""
-    explicit = (municipality or "").strip() or None
-    if explicit:
-        for known in KNOWN_MUNICIPALITIES:
-            if explicit.lower() == known.lower():
-                return known
-        return explicit
-
-    haystack = f"{location or ''} {address or ''}".lower()
-    for known in KNOWN_MUNICIPALITIES:
-        if known.lower() in haystack:
-            return known
-    return None
+    return extract_municipality(municipality, location, address)
 
 
 def normalize_local_datetime(value):
@@ -45,6 +32,9 @@ def normalize_local_datetime(value):
     raw = value.strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
         return f"{raw}T00:00"
+    space_match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})(?::\d{2})?", raw)
+    if space_match:
+        return f"{space_match.group(1)}T{space_match.group(2)}"
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?", raw):
         return raw[:16]
     try:
@@ -93,9 +83,13 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
     if attendance_mode not in {"offline", "online", "mixed"}:
         attendance_mode = "online" if virtual_url and not raw.get("address") else "offline"
 
-    province_code = (raw.get("province_code") or "SK").strip().upper()[:2] or "SK"
+    province_code = normalize_province_code(raw.get("province_code"), default="SK")
     location = (raw.get("location") or "").strip() or None
     address = (raw.get("address") or "").strip() or None
+    photo_url = (raw.get("photo_url") or "").strip() or None
+    if photo_url and not photo_url.startswith(("http://", "https://")):
+        photo_url = None
+    contact_name = (raw.get("contact_name") or "").strip() or None
     category = classify_category({**raw, "title": cleaned_title})
 
     normalized = {
@@ -109,6 +103,8 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
         "province_code": province_code,
         "attendance_mode": attendance_mode,
         "virtual_url": virtual_url,
+        "photo_url": photo_url,
+        "contact_name": contact_name,
         "category": category,
         "event_status": event_status,
         "rrule": (raw.get("rrule") or "").strip() or None,

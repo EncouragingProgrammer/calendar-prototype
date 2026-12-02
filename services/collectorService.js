@@ -82,6 +82,21 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
       const duplicates = Number(parsed.duplicates || 0);
       const filtered = Number(parsed.filtered || 0);
       const accepted = Number(parsed.accepted ?? (created + updated));
+      const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
+
+      for (const src of sources) {
+        const label = src.municipality ? `${src.name} (${src.municipality})` : src.name;
+        const srcRunId = startScrapeRun(label);
+        finishScrapeRun(
+          srcRunId,
+          {
+            added: Number(src.kept || 0),
+            updated: 0,
+            skipped: Number(src.filtered || 0),
+          },
+          src.notice ? [src.notice] : [],
+        );
+      }
 
       finishScrapeRun(
         runId,
@@ -105,6 +120,7 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
         duplicates,
         filtered,
         errors,
+        sources,
         message: parsed.message || 'Collector run completed.',
         stdout: String(stdout || '').trim(),
         stderr: stderrText,

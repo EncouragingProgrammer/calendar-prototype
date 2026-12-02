@@ -2,7 +2,29 @@ import { createHash } from 'node:crypto';
 import { isValidRRule, normalizeRRuleString } from './recurrence.js';
 
 export const CATEGORIES = ['Arts', 'Community', 'Family', 'Sports', 'Other'];
-export const KNOWN_MUNICIPALITIES = ['Estevan', 'Weyburn', 'Bienfait', 'Macoun', 'Ocean Man First Nation'];
+export const KNOWN_MUNICIPALITIES = [
+  'RM of Estevan',
+  'Estevan',
+  'Weyburn',
+  'Bienfait',
+  'Macoun',
+  'Ocean Man First Nation',
+  'Lampman',
+  'Midale',
+  'Torquay',
+  'Benson',
+  'Oxbow',
+  'Alameda',
+  'Carnduff',
+  'Stoughton',
+  'Carlyle',
+];
+
+const RM_ESTEVAN_ALIASES = [
+  'rm of estevan',
+  'r.m. of estevan',
+  'rural municipality of estevan',
+];
 export const ATTENDANCE_MODES = ['offline', 'online', 'mixed'];
 export const EVENT_STATUSES = ['scheduled', 'cancelled', 'postponed', 'rescheduled'];
 export const LICENSE_TYPES = ['first_party_submission', 'written_partner_agreement', 'open_municipal_feed'];
@@ -34,11 +56,16 @@ export function localDate(value, name, required = false) {
 
 export function normalizeMunicipality(municipality, location, address) {
   const explicit = text(municipality, 'municipality', 120);
-  const haystack = `${explicit || ''} ${location || ''} ${address || ''}`.toLowerCase();
-  for (const known of KNOWN_MUNICIPALITIES) {
-    if (explicit && explicit.toLowerCase() === known.toLowerCase()) return known;
+  if (explicit) {
+    const explicitLower = explicit.toLowerCase();
+    if (RM_ESTEVAN_ALIASES.some(alias => explicitLower.includes(alias))) return 'RM of Estevan';
+    for (const known of KNOWN_MUNICIPALITIES) {
+      if (explicitLower === known.toLowerCase()) return known;
+    }
+    return explicit;
   }
-  if (explicit) return explicit;
+  const haystack = `${location || ''} ${address || ''}`.toLowerCase();
+  if (RM_ESTEVAN_ALIASES.some(alias => haystack.includes(alias))) return 'RM of Estevan';
   for (const known of KNOWN_MUNICIPALITIES) {
     if (haystack.includes(known.toLowerCase())) return known;
   }

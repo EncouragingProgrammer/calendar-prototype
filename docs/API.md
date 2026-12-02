@@ -18,7 +18,7 @@ Anonymous `GET /api/events` and `GET /api/events/:id` responses emit zero `Set-C
 
 | Method | Path | Behavior |
 | --- | --- | --- |
-| `GET` | `/api/events` | List approved events; supports `status`, `q`, `category`, `town` (`Estevan`, `Weyburn`, `Bienfait`, `Macoun`, `Ocean Man First Nation`, `Online`), `from`, `to`, and `expand=true\|false` for `rrule` occurrences. Non-`approved` `status` requires reviewer auth |
+| `GET` | `/api/events` | List approved events; supports `status`, `q`, `category`, `town` (Estevan, RM of Estevan, Weyburn, Bienfait, Macoun, Ocean Man First Nation, Lampman, Midale, Torquay, Benson, Oxbow, Alameda, Carnduff, Stoughton, Carlyle, or `Online`), `from`, `to`, and `expand=true\|false` for `rrule` occurrences. Non-`approved` `status` requires reviewer auth |
 | `GET` | `/api/events/:id` | Return approved event details (plus `recurrence_summary`), or any status for signed-in reviewers |
 | `POST` | `/api/events/check-duplicate` | Rate-limited (60 req / 15 min) non-destructive duplicate check returning safe summary fields `{ "duplicates": [...] }` |
 | `POST` | `/api/events` | Rate-limited (20 req / 15 min) community event submission, always queued as `pending` |
@@ -62,6 +62,6 @@ Response shape for `POST /api/ingest`:
 | `POST` | `/api/events/archive-past` | Reviewer session | Archive approved events whose end time (or start date end) has passed |
 | `GET` | `/api/admin/counts` | Reviewer session | Return live per-status event counts (`pending`, `approved`, `rejected`, `filtered`, `archived`) |
 | `GET` | `/api/admin/backup` | Reviewer session | Stream a consistent SQLite `.db` snapshot attachment (`Content-Type: application/vnd.sqlite3`) |
-| `POST` | `/api/admin/scrape` | Reviewer session | Concurrency-locked manual trigger executing `python -m python_scraper.run --json` against active feeds and returning counts + diagnostics |
+| `POST` | `/api/admin/scrape` | Reviewer session | Concurrency-locked manual trigger executing `python -m python_scraper.run --json` against active feeds and returning counts, per-source breakdown (`sources`), and diagnostics |
 | `GET` | `/api/imports` | Reviewer session | List pending source updates and recent ingest runs |
 | `POST` | `/api/imports/resolve` | Reviewer session | Accept or dismiss a proposed source snapshot (`{ source_name, source_id, proposed, accept }`) |

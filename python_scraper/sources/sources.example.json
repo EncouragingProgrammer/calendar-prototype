@@ -5,63 +5,200 @@
       "name": "Estevan Arts Council Events",
       "municipality": "Estevan",
       "license_type": "open_municipal_feed",
-      "feed_type": "ics",
-      "feed_url": "https://estevanartscouncil.org/events/?ical=1",
-      "enabled": false
+      "format": "tribe_json",
+      "feed_url": "https://estevanartscouncil.org/wp-json/tribe/events/v1/events?per_page=50",
+      "enabled": false,
+      "notes": "Verified public WordPress The Events Calendar REST API."
     },
     {
-      "source_id": "estevan-tourism",
+      "source_id": "estevan-city",
+      "name": "City of Estevan Events",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://estevan.ca/events/",
+      "enabled": false,
+      "notes": "HTML page currently has no exposed .ics or Schema.org JSON-LD feed."
+    },
+    {
+      "source_id": "rm-estevan",
+      "name": "RM of Estevan No. 5",
+      "municipality": "RM of Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://rmestevan.ca/events/",
+      "enabled": false,
+      "notes": "Unreachable via standard TLS validation (certificate issuer chain incomplete)."
+    },
+    {
+      "source_id": "estevan-ex",
+      "name": "Estevan Exhibition Association",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://estevanex.com/events/",
+      "enabled": false,
+      "notes": "Returned HTTP 404 / timeout when probed."
+    },
+    {
+      "source_id": "tourism-estevan",
       "name": "Tourism Estevan Events",
       "municipality": "Estevan",
       "license_type": "open_municipal_feed",
-      "feed_type": "jsonld",
+      "format": "auto",
       "feed_url": "https://tourismestevan.ca/events/",
-      "enabled": false
+      "enabled": false,
+      "notes": "HTML page currently exposes no machine-readable .ics or Schema.org Event JSON-LD feed."
     },
     {
-      "source_id": "weyburn-municipal-events",
-      "name": "City of Weyburn Community Events",
-      "municipality": "Weyburn",
-      "license_type": "open_municipal_feed",
-      "feed_type": "ics",
-      "feed_url": "https://weyburn.ca/events/?ical=1",
-      "enabled": false
-    },
-    {
-      "source_id": "weyburn-tourism-events",
+      "source_id": "weyburn-tourism",
       "name": "Weyburn Tourism Events",
       "municipality": "Weyburn",
       "license_type": "open_municipal_feed",
-      "feed_type": "ics",
-      "feed_url": "https://weyburntourism.com/events/?ical=1",
-      "enabled": false
+      "format": "tribe_json",
+      "feed_url": "https://weyburntourism.com/wp-json/tribe/events/v1/events?per_page=50",
+      "enabled": false,
+      "notes": "Verified public WordPress The Events Calendar REST API."
     },
     {
-      "source_id": "bienfait-community",
+      "source_id": "weyburn-city",
+      "name": "City of Weyburn Events",
+      "municipality": "Weyburn",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://weyburn.ca/events/",
+      "enabled": false,
+      "notes": "Returned HTTP 404 when probed; check municipal site map for updated event feed path."
+    },
+    {
+      "source_id": "bienfait-prairie-town",
       "name": "Town of Bienfait Events",
       "municipality": "Bienfait",
       "license_type": "open_municipal_feed",
-      "feed_type": "ics",
+      "format": "ics",
       "feed_url": "https://bienfait.prairie.town/events.ics",
-      "enabled": false
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
     },
     {
-      "source_id": "macoun-community",
-      "name": "Village of Macoun Community Calendar",
+      "source_id": "macoun-prairie-town",
+      "name": "Village of Macoun Events",
       "municipality": "Macoun",
       "license_type": "open_municipal_feed",
-      "feed_type": "jsonld",
-      "feed_url": "https://villageofmacoun.ca/",
-      "enabled": false
+      "format": "ics",
+      "feed_url": "https://macoun.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
     },
     {
       "source_id": "ocean-man-first-nation",
       "name": "Ocean Man First Nation Community Events",
       "municipality": "Ocean Man First Nation",
       "license_type": "written_partner_agreement",
-      "feed_type": "jsonld",
-      "feed_url": "https://oceanman1990.com/",
-      "enabled": false
+      "format": "auto",
+      "feed_url": "https://oceanman1990.com/events/",
+      "enabled": false,
+      "notes": "Requires partner feed confirmation; HTML currently exposes no .ics or JSON-LD Event blocks."
+    },
+    {
+      "source_id": "lampman-prairie-town",
+      "name": "Town of Lampman Events",
+      "municipality": "Lampman",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://lampman.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "midale-prairie-town",
+      "name": "Town of Midale Events",
+      "municipality": "Midale",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://midale.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "torquay-prairie-town",
+      "name": "Village of Torquay Events",
+      "municipality": "Torquay",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://torquay.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "benson-prairie-town",
+      "name": "RM of Benson Events",
+      "municipality": "Benson",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://benson.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "oxbow-prairie-town",
+      "name": "Town of Oxbow Events",
+      "municipality": "Oxbow",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://oxbow.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "alameda-prairie-town",
+      "name": "Town of Alameda Events",
+      "municipality": "Alameda",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://alameda.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "carnduff-prairie-town",
+      "name": "Town of Carnduff Events",
+      "municipality": "Carnduff",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://carnduff.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "stoughton-prairie-town",
+      "name": "Town of Stoughton Events",
+      "municipality": "Stoughton",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://stoughton.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "carlyle-prairie-town",
+      "name": "Town of Carlyle Events",
+      "municipality": "Carlyle",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://carlyle.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "southeast-regional-library",
+      "name": "Southeast Regional Library Events",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://www.southeastlibrary.ca/events",
+      "enabled": false,
+      "notes": "HTML page currently publishes branch PDFs without machine-readable .ics or JSON-LD Event blocks."
     }
   ]
 }

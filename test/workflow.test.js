@@ -204,11 +204,12 @@ test('POST /api/ingest requires X-Ingest-Key, records filtered events, and runs 
   });
   assert.equal(wrongKey.status, 401);
 
-  // Default dry-run with no live sources configured emits 0 events (no synthetic data leak).
-  const { stdout: defaultDryRunOut } = await execFileAsync('python', ['-m', 'python_scraper.run', '--dry-run'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-  });
+  // Default dry-run against tracked template with all sources disabled emits 0 events (no synthetic data leak).
+  const { stdout: defaultDryRunOut } = await execFileAsync(
+    'python',
+    ['-m', 'python_scraper.run', '--sources-config', 'python_scraper/sources/sources.example.json', '--dry-run'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
   assert.deepEqual(JSON.parse(defaultDryRunOut), {
     dry_run: true,
     collected: 0,
@@ -441,17 +442,22 @@ from python_scraper.sources.municipal_feeds import (
     load_feed_sources,
 )
 
-# 1. Verify sources.example.json ships disabled by default and regional slots cover all 5 communities.
+# 1. Verify sources.example.json ships disabled by default and regional slots cover core + expanded SE SK communities.
 example_sources = load_feed_sources("python_scraper/sources/sources.example.json")
 assert example_sources == [], f"Expected empty enabled list, got {example_sources}"
 municipalities = {slot["municipality"] for slot in DEFAULT_REGIONAL_SLOTS}
-assert municipalities == {
+assert {
     "Estevan",
     "Weyburn",
     "Bienfait",
     "Macoun",
     "Ocean Man First Nation",
-}
+    "Lampman",
+    "Midale",
+    "Oxbow",
+    "Carnduff",
+    "Carlyle",
+}.issubset(municipalities)
 
 ics_body = Path("test/fixtures/sample_events.ics").read_bytes()
 html_body = Path("test/fixtures/sample_events.html").read_bytes()
@@ -597,7 +603,7 @@ test('POST /api/admin/scrape requires auth, reports empty config, and runs activ
   const adminCookie = loginRes.headers.get('set-cookie').split(';')[0];
 
   const prevSourcesConfig = process.env.SCRAPER_SOURCES_CONFIG;
-  delete process.env.SCRAPER_SOURCES_CONFIG;
+  process.env.SCRAPER_SOURCES_CONFIG = join(repoRoot, 'python_scraper', 'sources', 'sources.example.json');
 
   let localFeedServer;
   try {
@@ -708,6 +714,9 @@ test('POST /api/admin/scrape requires auth, reports empty config, and runs activ
     assert.equal(activeBody.accepted, 2);
     assert.equal(activeBody.duplicates, 0);
     assert.equal(activeBody.filtered, 0);
+    assert.equal(activeBody.sources.length, 1);
+    assert.equal(activeBody.sources[0].municipality, 'Estevan');
+    assert.equal(activeBody.sources[0].fetched, 2);
 
     const pendingAfterScrape = db
       .prepare("SELECT external_uid, status FROM events WHERE external_source_id = 'enabled-civic-feed'")
@@ -801,6 +810,194 @@ test('admin counts, bulk review, undo restore, and SQLite DB backup endpoint wor
       body: '{}',
     });
   }
+});
+
+test('python_scraper supports tribe_json, auto discovery, SE SK municipality normalization, and DENIED_DOMAINS', async () => {
+  const { normalizeMunicipality, KNOWN_MUNICIPALITIES } = await import('../services/validation.js');
+  for (const town of ['RM of Estevan', 'Lampman', 'Midale', 'Oxbow', 'Carnduff', 'Carlyle', 'Stoughton', 'Torquay', 'Benson', 'Alameda']) {
+    assert.ok(KNOWN_MUNICIPALITIES.includes(town), `Expected ${town} in KNOWN_MUNICIPALITIES`);
+    assert.equal(normalizeMunicipality(null, `${town} Arena`, `${town}, SK`), town);
+  }
+  assert.equal(normalizeMunicipality('Rural Municipality of Estevan No. 5', 'Office', 'Estevan, SK'), 'RM of Estevan');
+
+  const pythonScript = `
+import http.server
+import json
+import threading
+
+from python_scraper.fetcher import BlockedDomainError, PoliteFetcher
+from python_scraper.normalizer import normalize_event
+from python_scraper.parsers import parse_tribe_json_events
+from python_scraper.sources.municipal_feeds import FeedSource
+
+# 1. WordPress The Events Calendar REST JSON parsing + HTML entity cleanup + Saskatchewan -> SK
+tribe_payload = json.dumps({
+    "events": [
+        {
+            "id": 3158,
+            "global_id": "estevanartscouncil.org?id=3158",
+            "title": "Pottery &amp; Clay Night",
+            "description": "<p>Hand-built mug workshop with <strong>local</strong> clay.</p>",
+            "start_date": "2027-06-10 18:00:00",
+            "end_date": "2027-06-10 21:00:00",
+            "timezone": "America/Regina",
+            "url": "https://example.org/tribe/pottery",
+            "venue": {
+                "venue": "Estevan Arts Council Art Room",
+                "address": "701 Souris Ave",
+                "city": "Estevan",
+                "province": "Saskatchewan",
+                "zip": "S4A 0X1",
+            },
+            "categories": [{"name": "Arts"}],
+            "image": {"url": "https://example.org/images/pottery.jpg"},
+        },
+        {
+            "id": 9001,
+            "global_id": "lampman.example?id=9001",
+            "title": "Lampman Summer Picnic",
+            "description": "Community gathering in Lampman.",
+            "start_date": "2027-07-04 12:00:00",
+            "url": "https://example.org/tribe/lampman-picnic",
+            "venue": [],
+            "categories": [{"name": "Community"}],
+        },
+    ]
+})
+
+tribe_parsed = parse_tribe_json_events(tribe_payload, "https://example.org/wp-json/tribe/events/v1/events")
+assert len(tribe_parsed) == 2
+norm_pottery = normalize_event(tribe_parsed[0], source_name="Estevan Arts Council")
+assert norm_pottery["title"] == "Pottery & Clay Night"
+assert norm_pottery["description"] == "Hand-built mug workshop with local clay."
+assert norm_pottery["start_time"] == "2027-06-10T18:00"
+assert norm_pottery["province_code"] == "SK"
+assert norm_pottery["municipality"] == "Estevan"
+assert norm_pottery["photo_url"] == "https://example.org/images/pottery.jpg"
+
+# Expanded SE SK municipality inference across all towns + RM of Estevan precedence
+expected_towns = [
+    ("Lampman Rec Hall, Lampman, SK", "Lampman"),
+    ("Midale Civic Centre, Midale, SK", "Midale"),
+    ("Oxbow Memorial Hall, Oxbow, SK", "Oxbow"),
+    ("Carnduff Rink, Carnduff, SK", "Carnduff"),
+    ("Carlyle Sports Arena, Carlyle, SK", "Carlyle"),
+    ("Stoughton Hall, Stoughton, SK", "Stoughton"),
+    ("Torquay Rink, Torquay, SK", "Torquay"),
+    ("Benson Town Hall, Benson, SK", "Benson"),
+    ("Alameda Fairgrounds, Alameda, SK", "Alameda"),
+    ("Rural Municipality of Estevan No. 5 Shop", "RM of Estevan"),
+]
+muni_verified = []
+for loc_text, expected in expected_towns:
+    ev = normalize_event(
+        {"title": "Town Meeting", "start_time": "2027-08-01T18:00", "location": loc_text, "source_url": "https://example.org/m"},
+        source_name="Municipal Check",
+    )
+    assert ev["municipality"] == expected, f"Expected {expected}, got {ev['municipality']} for {loc_text}"
+    muni_verified.append(ev["municipality"])
+
+# 2. Auto-discovery HTML page linking <link rel="alternate" type="text/calendar">, <a href=".ics">, and nested ItemList JSON-LD
+html_auto = """<!DOCTYPE html>
+<html><head>
+  <link rel="alternate" type="text/calendar" href="/calendar/oxbow.ics" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [{
+      "@type": "ItemList",
+      "itemListElement": [{
+        "@type": "ListItem",
+        "item": {
+          "@type": "Event",
+          "identifier": "auto-carlyle-2027",
+          "name": "Carlyle Heritage Concert",
+          "startDate": "2027-08-14T19:00:00-06:00",
+          "location": {"@type": "Place", "name": "Carlyle Civic Centre", "address": {"@type": "PostalAddress", "addressLocality": "Carlyle", "addressRegion": "SK"}}
+        }
+      }]
+    }]
+  }
+  </script>
+</head><body>
+  <a href="/calendar/oxbow.ics">Subscribe .ics</a>
+</body></html>"""
+
+ics_auto = """BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nBEGIN:VEVENT\\r\\nUID:auto-oxbow-2027\\r\\nDTSTART:20270815T100000\\r\\nSUMMARY:Oxbow Pancake Breakfast\\r\\nLOCATION:Oxbow Community Hall, Oxbow, SK\\r\\nURL:https://example.org/oxbow\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n"""
+
+html_blocked_link = """<!DOCTYPE html><html><head><link rel="alternate" type="text/calendar" href="https://discoverestevan.com/events/feed.ics" /></head><body></body></html>"""
+
+class AutoHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/robots.txt":
+            body, ctype = b"User-agent: *\\nAllow: /\\n", "text/plain"
+        elif self.path == "/events/":
+            body, ctype = html_auto.encode("utf-8"), "text/html"
+        elif self.path == "/calendar/oxbow.ics":
+            body, ctype = ics_auto.encode("utf-8"), "text/calendar"
+        elif self.path == "/blocked-link":
+            body, ctype = html_blocked_link.encode("utf-8"), "text/html"
+        else:
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        return
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AutoHandler)
+t = threading.Thread(target=srv.serve_forever, daemon=True)
+t.start()
+try:
+    port = srv.server_address[1]
+    fetcher = PoliteFetcher(min_delay_seconds=0)
+    auto_src = FeedSource(
+        name="Auto Test Town",
+        source_id="auto-test",
+        municipality="",
+        feed_url=f"http://127.0.0.1:{port}/events/",
+        format="auto",
+        enabled=True,
+    )
+    auto_events = auto_src.collect(fetcher)
+    titles = [e["title"] for e in auto_events]
+    assert "Carlyle Heritage Concert" in titles
+    assert "Oxbow Pancake Breakfast" in titles
+
+    # Auto-discovery refuses to follow discovered links pointing to DENIED_DOMAINS
+    blocked_src = FeedSource(
+        name="Blocked Link Page",
+        source_id="blocked-link",
+        municipality="Estevan",
+        feed_url=f"http://127.0.0.1:{port}/blocked-link",
+        format="auto",
+        enabled=True,
+    )
+    blocked_ok = False
+    try:
+        blocked_src.collect(fetcher)
+    except BlockedDomainError:
+        blocked_ok = True
+    assert blocked_ok, "Expected BlockedDomainError when auto-discovery finds discoverestevan.com"
+
+    print(json.dumps({"tribe_count": len(tribe_parsed), "auto_titles": titles, "muni_count": len(muni_verified), "blocked_ok": blocked_ok}))
+finally:
+    srv.shutdown()
+    srv.server_close()
+`;
+
+  const { stdout } = await execFileAsync('python', ['-c', pythonScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  const parsed = JSON.parse(stdout);
+  assert.equal(parsed.tribe_count, 2);
+  assert.equal(parsed.muni_count, 10);
+  assert.equal(parsed.blocked_ok, true);
+  assert.ok(parsed.auto_titles.includes('Carlyle Heritage Concert'));
+  assert.ok(parsed.auto_titles.includes('Oxbow Pancake Breakfast'));
 });
 
 test('rate limit failures return the same JSON error shape', async () => {

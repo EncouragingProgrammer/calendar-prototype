@@ -15,6 +15,7 @@ const undoToast = document.getElementById('undo-toast');
 const undoToastMessage = document.getElementById('undo-toast-message');
 const undoActionBtn = document.getElementById('undo-action-btn');
 const undoDismissBtn = document.getElementById('undo-dismiss-btn');
+const collectorSourcesEl = document.getElementById('collector-sources');
 
 let filter = 'pending';
 let events = [];
@@ -204,7 +205,29 @@ async function refreshSession() {
   } else {
     selectedIds.clear();
     hideUndoToast();
+    if (collectorSourcesEl) {
+      collectorSourcesEl.hidden = true;
+      collectorSourcesEl.replaceChildren();
+    }
   }
+}
+
+function renderCollectorSources(sources) {
+  if (!collectorSourcesEl) return;
+  if (!Array.isArray(sources) || sources.length === 0) {
+    collectorSourcesEl.hidden = true;
+    collectorSourcesEl.replaceChildren();
+    return;
+  }
+  const listItems = sources.map(src => {
+    const label = src.municipality ? `${src.name} (${src.municipality})` : src.name;
+    const summary = src.status === 'error' || src.status === 'blocked'
+      ? `Notice: ${src.notice || src.status}`
+      : `${src.fetched} fetched, ${src.kept} queued, ${src.filtered} filtered`;
+    return `<li><strong>${esc(label)}:</strong> ${esc(summary)}</li>`;
+  }).join('');
+  collectorSourcesEl.innerHTML = `<h3>Source Breakdown</h3><ul>${listItems}</ul>`;
+  collectorSourcesEl.hidden = false;
 }
 
 async function runCollector() {
@@ -218,6 +241,7 @@ async function runCollector() {
   try {
     const result = await api('/api/admin/scrape', 'POST', {});
     statusEl.textContent = result.message || 'Collector run completed.';
+    renderCollectorSources(result.sources);
     if (!controls.hidden && !dialog.open) {
       await load();
     } else if (!controls.hidden) {
