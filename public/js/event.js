@@ -1,6 +1,8 @@
 // Event details page. Reads ?id= from the URL and asks the API for that event.
 
-const ALLOWED_CATEGORIES = ['Arts', 'Community', 'Family', 'Sports', 'Other'];
+const ALLOWED_CATEGORIES = ['Arts', 'Community', 'Family', 'Sports'];
+const RETURN_URL_STORAGE_KEY = 'sesk_calendar_return_url';
+const EVENT_LIST_STORAGE_KEY = 'sesk_calendar_event_list';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CATEGORY_ICONS = {
@@ -14,6 +16,102 @@ const CATEGORY_ICONS = {
 const params = new URLSearchParams(window.location.search);
 const id = params.get('id');
 const box = document.getElementById('event');
+
+function sanitizeReturnPath(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '';
+  return trimmed;
+}
+
+function resolveReturnUrl() {
+  const fromQuery = sanitizeReturnPath(params.get('return'));
+  if (fromQuery) return fromQuery;
+  try {
+    const fromStorage = sanitizeReturnPath(sessionStorage.getItem(RETURN_URL_STORAGE_KEY));
+    if (fromStorage) return fromStorage;
+  } catch {
+    // Ignore storage access errors cleanly.
+  }
+  return '/';
+}
+
+function formatBackLabel(returnUrl) {
+  const idx = returnUrl.indexOf('?');
+  const query = idx >= 0 ? new URLSearchParams(returnUrl.slice(idx + 1)) : new URLSearchParams();
+  const view = (query.get('view') || '').toLowerCase();
+  const hasFilters = Boolean(
+    query.get('q') || query.get('town') || query.get('category') || query.get('status') || query.get('range'),
+  );
+  if (view === 'month') return hasFilters ? 'Back to Month View (Filtered)' : 'Back to Month View';
+  if (view === 'week') return hasFilters ? 'Back to Week View (Filtered)' : 'Back to Week View';
+  if (hasFilters) return 'Back to Filtered Results';
+  return 'Back to Calendar';
+}
+
+function applyBackNavigation(returnUrl) {
+  const backLink = document.getElementById('back-to-calendar-link');
+  const backLabel = document.getElementById('back-to-calendar-label');
+  const headerCalendarLink = document.getElementById('nav-calendar-link');
+  if (backLink) backLink.href = returnUrl;
+  if (backLabel) backLabel.textContent = formatBackLabel(returnUrl);
+  if (headerCalendarLink) headerCalendarLink.href = returnUrl;
+}
+
+async function populateAdjacentEvents(currentId, returnUrl) {
+  const prevLink = document.getElementById('prev-event-link');
+  const nextLink = document.getElementById('next-event-link');
+  if (!prevLink && !nextLink) return;
+
+  let orderedList = [];
+  try {
+    const rawList = sessionStorage.getItem(EVENT_LIST_STORAGE_KEY);
+    const parsed = rawList ? JSON.parse(rawList) : null;
+    if (Array.isArray(parsed)) orderedList = parsed;
+  } catch {
+    orderedList = [];
+  }
+
+  let index = orderedList.findIndex(item => Number(item?.id) === Number(currentId));
+  if (index === -1) {
+    try {
+      const res = await fetch('/api/events?status=approved', { cache: 'no-cache' });
+      if (res.ok) {
+        const fetched = await res.json();
+        const seen = new Set();
+        orderedList = [];
+        for (const item of fetched) {
+          if (!item?.id || seen.has(item.id)) continue;
+          seen.add(item.id);
+          orderedList.push({ id: item.id, title: item.title || '' });
+        }
+        index = orderedList.findIndex(item => Number(item.id) === Number(currentId));
+      }
+    } catch {
+      orderedList = [];
+    }
+  }
+
+  if (index === -1) return;
+
+  const encodedReturn = encodeURIComponent(returnUrl);
+  if (prevLink && index > 0) {
+    const prev = orderedList[index - 1];
+    prevLink.href = `/event.html?id=${encodeURIComponent(prev.id)}&return=${encodedReturn}`;
+    prevLink.setAttribute('aria-label', `Previous event: ${prev.title}`);
+    prevLink.title = prev.title;
+    prevLink.textContent = '← Previous';
+    prevLink.hidden = false;
+  }
+  if (nextLink && index < orderedList.length - 1) {
+    const next = orderedList[index + 1];
+    nextLink.href = `/event.html?id=${encodeURIComponent(next.id)}&return=${encodedReturn}`;
+    nextLink.setAttribute('aria-label', `Next event: ${next.title}`);
+    nextLink.title = next.title;
+    nextLink.textContent = 'Next →';
+    nextLink.hidden = false;
+  }
+}
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -52,6 +150,41 @@ function formatPlace(event) {
     return `${primary} (${addr})`;
   }
   return primary;
+}
+
+function formatPlacePillLabel(event) {
+  const province = event.province_code || 'SK';
+  if (event.attendance_mode === 'online') {
+    const loc = (event.location || '').trim();
+    return loc && !/^online\b/i.test(loc) ? `Online — ${loc}` : 'Online';
+  }
+  const loc = (event.location || '').trim();
+  const muni = (event.municipality || '').trim();
+  let base = '';
+  if (loc && muni) {
+    if (loc.toLowerCase().includes(muni.toLowerCase())) {
+      base = /,\s*[A-Z]{2}$/.test(loc) ? loc : `${loc}, ${province}`;
+    } else {
+      base = `${loc} · ${muni}, ${province}`;
+    }
+  } else if (muni) {
+    base = `${muni}, ${province}`;
+  } else if (loc) {
+    base = loc;
+  }
+  if (event.attendance_mode === 'mixed') {
+    return base ? `${base} (Hybrid)` : 'Hybrid (In-person + Online)';
+  }
+  return base;
+}
+
+function getVenueFilterQuery(event) {
+  const loc = String(event?.location || '').trim().replace(/,\s*[A-Z]{2}$/, '').trim();
+  if (loc) return loc;
+  const muni = String(event?.municipality || '').trim();
+  if (muni) return muni;
+  if (event?.attendance_mode === 'online') return 'Online';
+  return '';
 }
 
 function formatAttendanceLabel(mode) {
@@ -96,6 +229,42 @@ function formatExportLocation(event) {
   return parts.join(', ');
 }
 
+function isLocalUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return true;
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return true;
+  try {
+    const { hostname } = new URL(trimmed);
+    const host = hostname.toLowerCase();
+    return (
+      host === 'localhost'
+      || host === '0.0.0.0'
+      || host === '::1'
+      || host === '[::1]'
+      || host.startsWith('127.')
+      || host.endsWith('.localhost')
+    );
+  } catch {
+    return true;
+  }
+}
+
+function resolveExportEventUrl(event, pageUrl) {
+  for (const candidate of [event?.registration_url, event?.url, event?.source_url]) {
+    if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim()) && !isLocalUrl(candidate)) {
+      return candidate.trim();
+    }
+  }
+  const metaBase = document.querySelector('meta[name="public-base-url"]')?.getAttribute('content')?.trim() || '';
+  if (metaBase && /^https?:\/\//i.test(metaBase) && !isLocalUrl(metaBase) && event?.id) {
+    return `${metaBase.replace(/\/+$/, '')}/event.html?id=${event.id}`;
+  }
+  if (pageUrl && /^https?:\/\//i.test(pageUrl) && !isLocalUrl(pageUrl)) {
+    return pageUrl;
+  }
+  return '';
+}
+
 function formatExportDetails(event, pageUrl) {
   const sections = [];
   const desc = (event.description || '').trim();
@@ -103,8 +272,9 @@ function formatExportDetails(event, pageUrl) {
   if (event.virtual_url && /^https?:\/\//i.test(event.virtual_url)) {
     sections.push(`Online Link: ${event.virtual_url}`);
   }
-  if (pageUrl) {
-    sections.push(`Event details: ${pageUrl}`);
+  const exportUrl = resolveExportEventUrl(event, pageUrl);
+  if (exportUrl) {
+    sections.push(`Event link: ${exportUrl}`);
   }
   const combined = sections.join('\n\n');
   if (combined.length <= 1500) return combined;
@@ -200,6 +370,9 @@ function syncClientJsonLd(e) {
 }
 
 async function load() {
+  const returnUrl = resolveReturnUrl();
+  applyBackNavigation(returnUrl);
+
   if (!id || !/^\d+$/.test(id)) {
     box.textContent = 'Event not found.';
     return;
@@ -222,9 +395,14 @@ async function load() {
   const isExternalLink = /^https?:\/\//i.test(e.source_url || '');
   const isVirtualLink = /^https?:\/\//i.test(e.virtual_url || '');
   const formattedPhone = e.contact_phone ? formatPhone(e.contact_phone) : '';
-  const category = ALLOWED_CATEGORIES.includes(e.category) ? e.category : 'Other';
+  const category = ALLOWED_CATEGORIES.includes(e.category) ? e.category : 'Community';
   const catSlug = category.toLowerCase();
   const isCancelled = e.event_status === 'cancelled';
+  const placePillLabel = formatPlacePillLabel(e);
+  const venueQuery = getVenueFilterQuery(e);
+  const statusLabel = e.event_status && e.event_status !== 'scheduled'
+    ? e.event_status.charAt(0).toUpperCase() + e.event_status.slice(1)
+    : '';
 
   const shareUrl = encodeURIComponent(window.location.href);
   const shareText = encodeURIComponent(`${e.title} — ${fullDateTimeRange}`);
@@ -239,22 +417,22 @@ async function load() {
     <h2 class="event-detail-title${isCancelled ? ' is-cancelled' : ''}">${esc(e.title)}</h2>
 
     <div class="badge-row event-detail-badges">
-      <span class="cat-badge cat-${catSlug}">
-        ${iconMarkup(CATEGORY_ICONS[category] || CATEGORY_ICONS.Other)}
+      <a class="cat-badge cat-${catSlug} pill-interactive" href="/?category=${encodeURIComponent(category)}" aria-label="Browse ${esc(category)} events">
+        ${iconMarkup(CATEGORY_ICONS[category] || CATEGORY_ICONS.Community)}
         <span>${esc(category)}</span>
-      </span>
+      </a>
 
-      ${e.municipality ? `
-        <span class="place-pill">
+      ${placePillLabel && venueQuery ? `
+        <a class="place-pill pill-interactive" href="/?q=${encodeURIComponent(venueQuery)}" aria-label="Browse events at ${esc(venueQuery)}">
           ${iconMarkup('<path d="M8 14s4.5-4 4.5-7.5a4.5 4.5 0 1 0-9 0C3.5 10 8 14 8 14Z" /><circle cx="8" cy="6.5" r="1.5" />')}
-          <span>${esc(e.municipality)}, ${esc(e.province_code || 'SK')}</span>
-        </span>
+          <span>${esc(placePillLabel)}</span>
+        </a>
       ` : ''}
 
-      ${e.event_status && e.event_status !== 'scheduled' ? `
-        <span class="status-badge status-${esc(e.event_status)}">
-          ${esc(e.event_status.charAt(0).toUpperCase() + e.event_status.slice(1))}
-        </span>
+      ${statusLabel ? `
+        <a class="status-badge status-${esc(e.event_status)} pill-interactive" href="/?status=${encodeURIComponent(statusLabel)}" aria-label="Browse ${esc(statusLabel)} events">
+          ${esc(statusLabel)}
+        </a>
       ` : ''}
 
       ${e.rrule ? `
@@ -381,6 +559,8 @@ async function load() {
       btnEvent.target.textContent = 'Copy Failed';
     }
   });
+
+  void populateAdjacentEvents(e.id, returnUrl);
 }
 
 load();

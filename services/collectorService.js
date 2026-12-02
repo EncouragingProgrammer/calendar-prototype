@@ -21,10 +21,14 @@ function parseCollectorJson(stdout) {
   return null;
 }
 
-export function createCollectorRunner({ ingestApiKey } = {}) {
+export function createCollectorRunner({ ingestApiKey, execCollector } = {}) {
   let running = false;
+  let startedAt = null;
+  let finishedAt = null;
+  let lastResult = null;
+  let lastError = null;
 
-  return async function runCollector(req) {
+  async function runCollector(req) {
     if (running) {
       throw Object.assign(
         new Error('Collector is already running. Please wait for the current run to finish.'),
@@ -33,6 +37,8 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
     }
 
     running = true;
+    startedAt = new Date().toISOString();
+    lastError = null;
     const runId = startScrapeRun('Python Collector');
     const localPort = req.socket?.localPort || Number(process.env.PORT || 3000);
     const localIngestUrl = `http://127.0.0.1:${localPort}/api/ingest`;
@@ -44,19 +50,24 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
       let exitError = null;
 
       try {
-        ({ stdout, stderr } = await execFileAsync(
-          'python',
-          ['-m', 'python_scraper.run', '--json', '--api-url', localIngestUrl],
-          {
-            cwd: repoRoot,
-            encoding: 'utf8',
-            timeout: 60000,
-            env: {
-              ...process.env,
-              INGEST_API_KEY: activeKey,
+        if (typeof execCollector === 'function') {
+          ({ stdout = '', stderr = '' } = await execCollector(req));
+        } else {
+          ({ stdout, stderr } = await execFileAsync(
+            'python',
+            ['-m', 'python_scraper.run', '--json', '--api-url', localIngestUrl],
+            {
+              cwd: repoRoot,
+              encoding: 'utf8',
+              timeout: 60000,
+              env: {
+                ...process.env,
+                INGEST_API_KEY: activeKey,
+                COLLECTOR_MANAGED_RUN: '1',
+              },
             },
-          },
-        ));
+          ));
+        }
       } catch (err) {
         stdout = err.stdout || '';
         stderr = err.stderr || err.message || '';
@@ -66,6 +77,8 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
       const parsed = parseCollectorJson(stdout);
       if (!parsed) {
         const message = (stderr || exitError?.message || 'Collector failed to produce a JSON summary').trim();
+        lastError = message;
+        finishedAt = new Date().toISOString();
         finishScrapeRun(runId, { added: 0, updated: 0, skipped: 0 }, [message]);
         throw Object.assign(new Error(message), { status: 500 });
       }
@@ -83,6 +96,7 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
       const filtered = Number(parsed.filtered || 0);
       const accepted = Number(parsed.accepted ?? (created + updated));
       const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
+      const skippedDetails = Array.isArray(parsed.skipped_details) ? parsed.skipped_details : [];
 
       for (const src of sources) {
         const label = src.municipality ? `${src.name} (${src.municipality})` : src.name;
@@ -103,12 +117,13 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
         {
           added: created,
           updated,
-          skipped: unchanged + duplicates + filtered,
+          skipped: unchanged + duplicates + filtered + errors.length,
         },
         errors,
+        skippedDetails,
       );
 
-      return {
+      const summary = {
         ok: errors.length === 0,
         activeFeeds: Number(parsed.active_feeds || 0),
         disabledCount: Number(parsed.disabled_count || 0),
@@ -122,11 +137,27 @@ export function createCollectorRunner({ ingestApiKey } = {}) {
         errors,
         sources,
         message: parsed.message || 'Collector run completed.',
+      };
+      lastResult = summary;
+      finishedAt = new Date().toISOString();
+
+      return {
+        ...summary,
         stdout: String(stdout || '').trim(),
         stderr: stderrText,
       };
     } finally {
       running = false;
     }
-  };
+  }
+
+  runCollector.getStatus = () => ({
+    running,
+    startedAt,
+    finishedAt,
+    lastResult,
+    lastError,
+  });
+
+  return runCollector;
 }

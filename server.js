@@ -19,6 +19,7 @@ export function createApp({
   sessionSecret,
   ingestApiKey = process.env.INGEST_API_KEY,
   production = false,
+  collectorRunner = null,
 }) {
   if (!adminPassword || !sessionSecret) throw new Error('Reviewer password and session secret are required');
   initDb();
@@ -72,7 +73,7 @@ export function createApp({
   const loginLimit = rateLimit({ windowMs: 15 * 60000, limit: 10, message: { error: 'Too many login attempts. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   const submissionLimit = rateLimit({ windowMs: 15 * 60000, limit: 20, message: { error: 'Too many submissions. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   const duplicateCheckLimit = rateLimit({ windowMs: 15 * 60000, limit: 60, message: { error: 'Too many duplicate checks. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
-  const runCollector = createCollectorRunner({ ingestApiKey });
+  const runCollector = collectorRunner || createCollectorRunner({ ingestApiKey });
   app.use('/api', createSessionRoutes({ adminPassword, loginLimit }));
   app.use('/api', createEventRoutes({ requireAdmin, requireIngestKey, submissionLimit, duplicateCheckLimit, runCollector }));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found' }));

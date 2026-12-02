@@ -50,14 +50,25 @@ after(async () => {
 const event = { title: 'Community skate', start_time: '2030-11-12T18:00', category: 'Family', location: 'Arena' };
 
 test('existing database migrates once and preserves its events', () => {
-  assert.equal(getEvent(1).title, 'Existing event');
+  const row1 = getEvent(1);
+  assert.equal(row1.title, 'Existing event');
+  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+  assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+  assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout, 5000);
   initDb();
-  assert.equal(getEvent(1).status, 'approved');
-  assert.equal(getEvent(1).province_code, 'SK');
-  assert.equal(getEvent(1).attendance_mode, 'offline');
-  assert.equal(getEvent(1).event_status, 'scheduled');
-  assert.equal(getEvent(1).timezone, 'America/Regina');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  const migratedRow1 = getEvent(1);
+  assert.equal(migratedRow1.status, 'approved');
+  assert.equal(migratedRow1.province_code, 'SK');
+  assert.equal(migratedRow1.attendance_mode, 'offline');
+  assert.equal(migratedRow1.event_status, 'scheduled');
+  assert.equal(migratedRow1.timezone, 'America/Regina');
+  assert.match(migratedRow1.content_hash, /^[a-f0-9]{64}$/);
+  assert.equal(migratedRow1.category_locked, 0);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  const cols = new Set(db.prepare('PRAGMA table_info(events)').all().map(c => c.name));
+  for (const col of ['raw_payload_json', 'content_hash', 'classification_source', 'classifier_version', 'category_locked']) {
+    assert.ok(cols.has(col), `Expected v3 column ${col}`);
+  }
 });
 test('submission, private review, editing, approval and archive work through HTTP', async () => {
   let response = await request('/api/events', 'POST', event);
@@ -1030,7 +1041,7 @@ test('Community category classification avoids substring false positives and nor
     assert.equal(classifyCategory({ title, description: '', location: '' }), 'Community');
   }
 
-  // validateEvent infers Community when omitted, normalizes Municipal alias, keeps explicit Other, and rejects invalid labels
+  // validateEvent infers Community when omitted, normalizes Municipal alias, maps Other -> Community, and rejects invalid labels
   assert.equal(
     validateEvent({ title: 'Weyburn Farmers Market', start_time: '2027-06-10T10:00' }).category,
     'Community',
@@ -1041,7 +1052,7 @@ test('Community category classification avoids substring false positives and nor
   );
   assert.equal(
     validateEvent({ title: 'Special Announcement', start_time: '2027-06-10T10:00', category: 'Other' }).category,
-    'Other',
+    'Community',
   );
   assert.throws(
     () => validateEvent({ title: 'Bad Category', start_time: '2027-06-10T10:00', category: 'NotARealCategory' }),
@@ -1123,6 +1134,2306 @@ print("classification-ok")
     encoding: 'utf8',
   });
   assert.match(stdout, /classification-ok/);
+});
+
+test('Sports vs Community classification and non-localhost calendar export URLs work accurately', async () => {
+  const { classifyCategory } = await import('../services/validation.js');
+  const { buildSingleEventIcs, isLocalUrl, resolveExportEventUrl } = await import('../services/ical.js');
+
+  // Sports events must classify as Sports even when an external feed supplies a generic tag like "Events" or "Community Events"
+  for (const raw of [
+    {
+      title: 'Weyburn Red Wings VS. Humboldt Broncos',
+      description: 'SJHL regular season home game at Crescent Point Place.',
+      location: 'Crescent Point Place, Weyburn, SK',
+      category: 'Events',
+      source_name: 'Weyburn Tourism Events',
+    },
+    {
+      title: 'Estevan Bruins vs. Melville Millionaires',
+      description: 'Friday night hockey matchup.',
+      location: 'Affinity Place',
+      category: 'Community Events',
+    },
+    {
+      title: 'Minor Hockey Tournament',
+      category: 'Events',
+    },
+    {
+      title: 'Weyburn Curling Bonspiel',
+      category: 'General',
+    },
+  ]) {
+    assert.equal(classifyCategory(raw), 'Sports', `Expected Sports for ${raw.title}`);
+  }
+
+  // Genuine community/tourism & arts events map cleanly without leaving Community empty
+  assert.equal(
+    classifyCategory({
+      title: 'Downtown Sidewalk Days',
+      description: 'Local street fair and summer celebration.',
+      category: 'Events',
+      source_name: 'Weyburn Tourism Events',
+    }),
+    'Community',
+  );
+  assert.equal(
+    classifyCategory({
+      title: 'Bath Teas Workshop',
+      description: 'Creative botanical studio workshop.',
+      category: 'Arts',
+      source_name: 'Estevan Arts Council Events',
+    }),
+    'Arts',
+  );
+
+  // Python side parity check
+  const pythonScript = `
+import json
+from python_scraper.filters import classify_category
+from python_scraper.normalizer import normalize_event
+from python_scraper.parsers import parse_tribe_json_events
+
+for title, cat in (
+    ("Weyburn Red Wings VS. Humboldt Broncos", "Events"),
+    ("Estevan Bruins vs. Melville Millionaires", "Community Events"),
+    ("Minor Hockey Tournament", "Events"),
+    ("Weyburn Curling Bonspiel", "General"),
+):
+    assert classify_category({
+        "title": title,
+        "category": cat,
+        "source_name": "Weyburn Tourism Events",
+    }) == "Sports", f"Expected Sports for {title}"
+
+tribe_sports = json.dumps({
+    "events": [{
+        "id": 505,
+        "title": "Weyburn Red Wings VS. Humboldt Broncos",
+        "description": "<p>SJHL matchup at Crescent Point Place.</p>",
+        "start_date": "2027-01-22 19:00:00",
+        "url": "https://weyburntourism.com/event/red-wings-vs-broncos",
+        "categories": [{"name": "Events"}],
+    }]
+})
+parsed_sports = parse_tribe_json_events(tribe_sports, "https://weyburntourism.com/wp-json/tribe/events/v1/events")
+norm_sports = normalize_event(parsed_sports[0], source_name="Weyburn Tourism Events")
+assert norm_sports["category"] == "Sports"
+
+sidewalk = normalize_event(
+    {
+        "title": "Downtown Sidewalk Days",
+        "description": "Community street fair and festival.",
+        "start_time": "2027-07-18T10:00",
+        "category": "Events",
+        "source_url": "https://weyburntourism.com/event/sidewalk-days",
+    },
+    source_name="Weyburn Tourism Events",
+)
+assert sidewalk["category"] == "Community"
+print("sports-community-parity-ok")
+`;
+
+  const { stdout } = await execFileAsync('python', ['-c', pythonScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  assert.match(stdout, /sports-community-parity-ok/);
+
+  // Export URL hygiene: never leak localhost or 127.0.0.1 in .ics URLs or SSR meta tags
+  assert.equal(isLocalUrl('http://localhost:3000/event.html?id=1'), true);
+  assert.equal(isLocalUrl('http://127.0.0.1:3000/event.html?id=1'), true);
+  assert.equal(isLocalUrl('https://weyburntourism.com/event/red-wings'), false);
+
+  assert.equal(
+    resolveExportEventUrl({ id: 5, source_url: 'https://weyburntourism.com/event/red-wings' }, 'http://localhost:3000'),
+    'https://weyburntourism.com/event/red-wings',
+  );
+  assert.equal(
+    resolveExportEventUrl({ id: 5, source_url: 'manual-uuid-123' }, 'http://localhost:3000'),
+    '',
+  );
+  assert.equal(
+    resolveExportEventUrl({ id: 5, source_url: 'manual-uuid-123' }, 'https://seskcalendar.example'),
+    'https://seskcalendar.example/event.html?id=5',
+  );
+
+  // Manual approved event from local seed: .ics requested from 127.0.0.1 omits URL: completely
+  const manualRow = db.prepare("SELECT * FROM events WHERE source_url LIKE 'https://calendar-prototype.local/%' OR source_url LIKE 'manual-%' LIMIT 1").get();
+  if (manualRow) {
+    const manualIcsNoHost = buildSingleEventIcs({ ...manualRow, source_url: 'manual-local-1' }, { baseUrl: '' });
+    assert.doesNotMatch(manualIcsNoHost, /localhost|127\.0\.0\.1/);
+    assert.doesNotMatch(manualIcsNoHost, /^URL:/m);
+  }
+
+  // External approved event requested from 127.0.0.1 emits external source_url in URL:, never 127.0.0.1
+  const externalRow = db.prepare("SELECT id, source_url FROM events WHERE external_uid = 'seed-se-sk-digital-webinar'").get();
+  assert.ok(externalRow);
+  const externalIcsRes = await fetch(`${base}/events/${externalRow.id}.ics`);
+  assert.equal(externalIcsRes.status, 200);
+  const externalIcsBody = await externalIcsRes.text();
+  assert.doesNotMatch(externalIcsBody, /127\.0\.0\.1|localhost/);
+  assert.match(externalIcsBody, new RegExp(`URL:${externalRow.source_url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+
+  // When PUBLIC_BASE_URL is set to a deployed domain, /event.html injects meta[name="public-base-url"] and .ics falls back to it when no external URL exists
+  const prevPublicBase = process.env.PUBLIC_BASE_URL;
+  process.env.PUBLIC_BASE_URL = 'https://seskcalendar.example';
+  try {
+    const deployedHtml = await (await fetch(`${base}/event.html?id=${externalRow.id}`)).text();
+    assert.match(deployedHtml, /<meta name="public-base-url" content="https:\/\/seskcalendar\.example">/);
+    const deployedIcs = buildSingleEventIcs(
+      { id: externalRow.id, title: 'Local Submission', start_time: '2027-03-01T18:00', source_url: 'manual-local-99' },
+      { baseUrl: process.env.PUBLIC_BASE_URL },
+    );
+    assert.match(deployedIcs, /URL:https:\/\/seskcalendar\.example\/event\.html\?id=/);
+  } finally {
+    if (prevPublicBase === undefined) delete process.env.PUBLIC_BASE_URL;
+    else process.env.PUBLIC_BASE_URL = prevPublicBase;
+  }
+});
+
+test('title-first Community/Sports classification and reclassifyDatabaseCategories eliminate Other rows', async () => {
+  const { classifyCategory } = await import('../services/validation.js');
+  const { reclassifyDatabaseCategories } = await import('../services/categoryBackfill.js');
+
+  assert.equal(
+    classifyCategory({
+      title: 'Weyburn Red Wings VS. Warman Wolverines',
+      description: 'Regular Season Game | Click here to purchase tickets',
+      location: 'Whitecap Resources Centre',
+      source_name: 'Weyburn Tourism Events',
+    }),
+    'Sports',
+  );
+  for (const communityCase of [
+    { title: 'Parade of Lights', description: '', location: 'Downtown Weyburn', source_name: 'Weyburn Tourism Events' },
+    {
+      title: 'River Park Sparkles',
+      description: 'Enjoy the sparkling campground by driving through River Park.',
+      location: 'River Park Campground',
+      source_name: 'Weyburn Tourism Events',
+    },
+    { title: 'Weyburn Artisan Farmer’s Market', description: '', location: '', source_name: 'Weyburn Tourism Events' },
+    {
+      title: 'Market on the Farm – Winter Markets',
+      description: 'Food | Gifts | Music | $2 admission',
+      location: 'Weyburn Legion',
+      source_name: 'Weyburn Tourism Events',
+    },
+    {
+      title: 'CPKC Holiday Train',
+      description: 'Festive lights, live music, and support local food banks.',
+      location: '512 Railway Avenue',
+      source_name: 'Weyburn Tourism Events',
+    },
+  ]) {
+    assert.equal(classifyCategory(communityCase), 'Community', `Expected Community for ${communityCase.title}`);
+  }
+
+  // Insert legacy "Other" collector rows into isolated DB and verify reclassifyDatabaseCategories fixes them in-place
+  const insertStmt = db.prepare(`INSERT INTO events (
+    title, description, start_time, location, municipality, category, source_name, source_url, status
+  ) VALUES (?, ?, '2027-12-10T19:00', ?, 'Weyburn', 'Other', 'Weyburn Tourism Events', ?, 'approved')`);
+  const rSports = insertStmt.run(
+    'Weyburn Red Wings VS. Warman Wolverines',
+    'Regular Season Game | Click here to purchase tickets',
+    'Whitecap Resources Centre',
+    'https://weyburntourism.com/event/backfill-wings-1',
+  );
+  const rParade = insertStmt.run(
+    'Parade of Lights',
+    null,
+    'Downtown Weyburn',
+    'https://weyburntourism.com/event/backfill-parade-1',
+  );
+  const rSparkles = insertStmt.run(
+    'River Park Sparkles',
+    'Open to the public through January 3.',
+    'River Park Campground',
+    'https://weyburntourism.com/event/backfill-sparkles-1',
+  );
+
+  const summary = reclassifyDatabaseCategories(db);
+  assert.ok(summary.updated >= 3);
+  assert.equal(summary.afterCounts.Other || 0, 0);
+  assert.equal(db.prepare('SELECT category FROM events WHERE id = ?').get(Number(rSports.lastInsertRowid)).category, 'Sports');
+  assert.equal(db.prepare('SELECT category FROM events WHERE id = ?').get(Number(rParade.lastInsertRowid)).category, 'Community');
+  assert.equal(db.prepare('SELECT category FROM events WHERE id = ?').get(Number(rSparkles.lastInsertRowid)).category, 'Community');
+
+  // Re-running backfill is a clean no-op
+  const second = reclassifyDatabaseCategories(db);
+  assert.equal(second.updated, 0);
+});
+
+test('Phase 1: idempotent v2->v3 migration, raw_payload_json capture, and deterministic content_hash upsert', async () => {
+  const { computeContentHash, CLASSIFIER_VERSION } = await import('../services/validation.js');
+
+  // 1. Verify v2 -> v3 migration runs idempotently on an existing v2 DB
+  const v2DbPath = join(directory, 'v2-upgrade.db');
+  const legacyV2 = new DatabaseSync(v2DbPath);
+  legacyV2.exec(`CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT,
+    start_time TEXT NOT NULL,
+    end_time TEXT,
+    location TEXT,
+    address TEXT,
+    municipality TEXT,
+    province_code TEXT NOT NULL DEFAULT 'SK',
+    attendance_mode TEXT NOT NULL DEFAULT 'offline',
+    virtual_url TEXT,
+    contact_name TEXT,
+    contact_phone TEXT,
+    contact_email TEXT,
+    photo_url TEXT,
+    attachments TEXT,
+    account_id TEXT,
+    category TEXT DEFAULT 'Community',
+    event_status TEXT NOT NULL DEFAULT 'scheduled',
+    rrule TEXT,
+    timezone TEXT NOT NULL DEFAULT 'America/Regina',
+    dedup_fingerprint TEXT,
+    source_name TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    external_source_id TEXT,
+    external_uid TEXT,
+    license_type TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    filter_reason TEXT,
+    review_notes TEXT,
+    reviewed_at TEXT,
+    scraped_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+  INSERT INTO events (title, start_time, location, municipality, category, source_name, source_url, status)
+  VALUES ('Legacy V2 Parade', '2027-07-01T11:00', 'Downtown', 'Weyburn', 'Other', 'Weyburn Tourism Events', 'https://weyburntourism.com/parade', 'approved');
+  PRAGMA user_version = 2;`);
+  legacyV2.close();
+
+  const migrateCheckScript = `
+    import { db, initDb } from './db.js';
+    initDb();
+    initDb(); // idempotent second call
+    const cols = new Set(db.prepare('PRAGMA table_info(events)').all().map(c => c.name));
+    const idx = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='events_content_hash_idx'").get();
+    const row = db.prepare('SELECT id, title, category, content_hash, classification_source, classifier_version, category_locked FROM events WHERE id = 1').get();
+    const ver = db.prepare('PRAGMA user_version').get().user_version;
+    console.log(JSON.stringify({ cols: [...cols], hasIdx: Boolean(idx), row, ver }));
+    db.close();
+  `;
+  const { stdout: v2Out } = await execFileAsync(
+    process.execPath,
+    ['--input-type=module', '-e', migrateCheckScript],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: { ...process.env, DATABASE_PATH: v2DbPath },
+    },
+  );
+  const v2Summary = JSON.parse(v2Out);
+  assert.equal(v2Summary.ver, 3);
+  assert.equal(v2Summary.hasIdx, true);
+  assert.equal(v2Summary.row.category, 'Community');
+  assert.match(v2Summary.row.content_hash, /^[a-f0-9]{64}$/);
+  assert.equal(v2Summary.row.category_locked, 0);
+  for (const col of ['raw_payload_json', 'content_hash', 'classification_source', 'classifier_version', 'category_locked']) {
+    assert.ok(v2Summary.cols.includes(col), `Expected column ${col} after v2->v3 migration`);
+  }
+
+  // 2. Verify Python normalize_event() produces byte-for-byte matching content_hash + raw_payload_json + metadata
+  const pyOut = (await execFileAsync(
+    'python',
+    [
+      '-c',
+      `import json\nfrom python_scraper.normalizer import normalize_event\nraw = {"title": "Estevan Bruins vs. Weyburn Red Wings", "description": "SJHL regular season matchup.", "start_time": "2027-11-20 19:30:00", "location": "Affinity Place", "municipality": "Estevan", "categories": [{"name": "Events"}], "source_url": "https://example.org/hockey/1"}\nprint(json.dumps(normalize_event(raw, source_name="Estevan Sports Feed", external_source_id="estevan-sports")))`,
+    ],
+    { cwd: repoRoot, encoding: 'utf8' },
+  )).stdout;
+  const pyNormalized = JSON.parse(pyOut);
+  assert.equal(
+    pyNormalized.content_hash,
+    computeContentHash({
+      title: 'Estevan Bruins vs. Weyburn Red Wings',
+      start_time: '2027-11-20T19:30',
+      municipality: 'Estevan',
+      location: 'Affinity Place',
+    }),
+  );
+  assert.equal(pyNormalized.category, 'Sports');
+  assert.equal(pyNormalized.classification_source, 'keyword_rule');
+  assert.equal(pyNormalized.classifier_version, CLASSIFIER_VERSION);
+  assert.equal(pyNormalized.category_locked, 0);
+  const parsedRawPayload = JSON.parse(pyNormalized.raw_payload_json);
+  assert.equal(parsedRawPayload.title, 'Estevan Bruins vs. Weyburn Red Wings');
+  assert.deepEqual(parsedRawPayload.categories, [{ name: 'Events' }]);
+
+  // 3. POST /api/ingest persists raw_payload_json, content_hash & metadata, and upserts cleanly on same-source content_hash
+  const firstIngestRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+    body: JSON.stringify({ events: [pyNormalized] }),
+  });
+  assert.equal(firstIngestRes.status, 200);
+  const firstIngestBody = await firstIngestRes.json();
+  assert.equal(firstIngestBody.created, 1);
+  const insertedId = firstIngestBody.results[0].id;
+  const dbAfterInsert = getEvent(insertedId);
+  assert.equal(dbAfterInsert.content_hash, pyNormalized.content_hash);
+  assert.equal(dbAfterInsert.raw_payload_json, pyNormalized.raw_payload_json);
+  assert.equal(dbAfterInsert.classification_source, 'keyword_rule');
+  assert.equal(dbAfterInsert.classifier_version, CLASSIFIER_VERSION);
+  assert.equal(dbAfterInsert.category_locked, 0);
+
+  // Lock category manually and verify same-source re-scrape with different source_url + updated description updates in place without overwriting locked category
+  db.prepare('UPDATE events SET category = ?, category_locked = 1 WHERE id = ?').run('Community', insertedId);
+  const secondIngestRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+    body: JSON.stringify({
+      events: [{
+        ...pyNormalized,
+        external_uid: 'new-uid-variant',
+        source_url: 'https://example.org/hockey/1-updated',
+        description: 'SJHL regular season matchup. Doors open at 6:30 PM.',
+      }],
+    }),
+  });
+  assert.equal(secondIngestRes.status, 200);
+  const secondIngestBody = await secondIngestRes.json();
+  assert.equal(secondIngestBody.updated, 1);
+  assert.equal(secondIngestBody.created, 0);
+  assert.equal(secondIngestBody.duplicate, 0);
+  const countSameHash = db.prepare('SELECT COUNT(*) AS n FROM events WHERE content_hash = ?').get(pyNormalized.content_hash).n;
+  assert.equal(countSameHash, 1);
+  const dbAfterUpsert = getEvent(insertedId);
+  assert.equal(dbAfterUpsert.description, 'SJHL regular season matchup. Doors open at 6:30 PM.');
+  assert.equal(dbAfterUpsert.source_url, 'https://example.org/hockey/1-updated');
+  assert.equal(dbAfterUpsert.category, 'Community');
+  assert.equal(dbAfterUpsert.category_locked, 1);
+
+  // Approve and verify public API strips internal capture/classification fields
+  db.prepare("UPDATE events SET status = 'approved' WHERE id = ?").run(insertedId);
+  const publicJson = await (await request(`/api/events/${insertedId}`)).json();
+  assert.equal(publicJson.raw_payload_json, undefined);
+  assert.equal(publicJson.content_hash, undefined);
+  assert.equal(publicJson.classification_source, undefined);
+  assert.equal(publicJson.classifier_version, undefined);
+  assert.equal(publicJson.category_locked, undefined);
+});
+
+test('Phase 2: venue/aquatics/library/faith rules, First Nations aliases, Ollama fallback, and manual override lock', async () => {
+  const {
+    classifyCategoryWithMeta,
+    classifyCategoryHybrid,
+    normalizeMunicipality,
+    KNOWN_MUNICIPALITIES,
+  } = await import('../services/validation.js');
+
+  // 1. First Nations regional normalization in Node + Python
+  assert.ok(KNOWN_MUNICIPALITIES.includes('Pheasant Rump Nakota First Nation'));
+  assert.ok(KNOWN_MUNICIPALITIES.includes('White Bear First Nations'));
+  assert.equal(normalizeMunicipality(null, 'Pheasant Rump Nakota Hall', 'Kisbey, SK'), 'Pheasant Rump Nakota First Nation');
+  assert.equal(normalizeMunicipality(null, 'White Bear Lake Recreation Centre', 'Carlyle, SK'), 'White Bear First Nations');
+  assert.equal(normalizeMunicipality('White Bear First Nation', '', ''), 'White Bear First Nations');
+  assert.equal(normalizeMunicipality(null, 'Ocean Man Band Hall', ''), 'Ocean Man First Nation');
+
+  // 2. Aquatics/Sports venues, Public Libraries, and inclusive Multi-Tradition Faith rules
+  assert.equal(
+    classifyCategoryWithMeta({ title: 'Evening Ice Session', location: 'Whitecap Resources Centre', source_name: 'Weyburn Feed' }).category,
+    'Sports',
+  );
+  assert.equal(
+    classifyCategoryWithMeta({ title: 'Evening Lane Swim', location: 'Access Communications Aquatic Centre' }).category,
+    'Sports',
+  );
+  assert.equal(
+    classifyCategoryWithMeta({ title: 'Sunday Family Swim', location: 'Access Communications Aquatic Centre' }).category,
+    'Family',
+  );
+  assert.equal(
+    classifyCategoryWithMeta({ title: 'Tuesday Evening Book Club', location: 'Estevan Public Library' }).category,
+    'Community',
+  );
+  assert.equal(
+    classifyCategoryWithMeta({ title: 'Preschool Storytime', location: 'Estevan Public Library' }).category,
+    'Family',
+  );
+  for (const faithEvent of [
+    { title: 'United Church Fall Supper', location: 'St. Pauls United Church' },
+    { title: 'Community Iftar & Dinner', location: 'Estevan Islamic Centre & Masjid' },
+    { title: 'Eid al-Fitr Community Gathering', location: 'Weyburn' },
+    { title: 'Parish Pancake Breakfast', location: 'St. John the Baptist Catholic Parish' },
+    { title: 'Interfaith Prayer & Fellowship Night', location: 'Estevan' },
+  ]) {
+    assert.equal(classifyCategoryWithMeta(faithEvent).category, 'Community', `Expected Community for ${faithEvent.title}`);
+  }
+  assert.equal(
+    classifyCategoryWithMeta({
+      title: 'Ménestrel with guest artist Vincent Lauzer',
+      location: 'St. Paul’s United Church',
+      source_name: 'Estevan Arts Council Events',
+    }).category,
+    'Arts',
+  );
+
+  // 3. Layer 2 Ollama fallback: off by default, works against mock HTTP endpoint, fails gracefully offline
+  const ambiguousEvent = { title: 'Friday Evening Special Event', location: 'Main Street', source_name: 'Local Org' };
+  const defaultMeta = await classifyCategoryHybrid(ambiguousEvent);
+  assert.equal(defaultMeta.category, 'Community');
+  assert.equal(defaultMeta.classification_source, 'default_community');
+
+  const ollamaMockServer = createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/api/generate') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ response: 'Arts' }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise(resolve => ollamaMockServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const ollamaPort = ollamaMockServer.address().port;
+    const llmResult = await classifyCategoryHybrid(ambiguousEvent, {
+      enabled: true,
+      url: `http://127.0.0.1:${ollamaPort}/api/generate`,
+      model: 'mock-llama',
+    });
+    assert.equal(llmResult.category, 'Arts');
+    assert.equal(llmResult.classification_source, 'llm_fallback');
+    assert.equal(llmResult.classifier_version, 'ollama:mock-llama');
+
+    const unreachableResult = await classifyCategoryHybrid(ambiguousEvent, {
+      enabled: true,
+      url: 'http://127.0.0.1:9/api/generate',
+      timeoutMs: 300,
+    });
+    assert.equal(unreachableResult.category, 'Community');
+    assert.equal(unreachableResult.classification_source, 'default_community');
+  } finally {
+    await new Promise(resolve => ollamaMockServer.close(resolve));
+  }
+
+  // 4. Python parity for First Nations aliases, aquatics/library/faith rules, and Ollama fallback
+  const pyScript = `
+import http.server, json, threading
+from python_scraper.filters import classify_category_with_meta, classify_event_hybrid
+from python_scraper.parsers import extract_municipality
+
+assert extract_municipality(None, "Pheasant Rump Nakota Hall", "Kisbey, SK") == "Pheasant Rump Nakota First Nation"
+assert extract_municipality(None, "White Bear Lake Centre", "Carlyle, SK") == "White Bear First Nations"
+assert extract_municipality("Ocean Man Band Hall", None, None) == "Ocean Man First Nation"
+
+assert classify_category_with_meta({"title": "Evening Lane Swim", "location": "Access Communications Aquatic Centre"})[0] == "Sports"
+assert classify_category_with_meta({"title": "Sunday Family Swim", "location": "Access Communications Aquatic Centre"})[0] == "Family"
+assert classify_category_with_meta({"title": "Community Iftar", "location": "Estevan Islamic Centre"})[0] == "Community"
+assert classify_category_with_meta({"title": "Ménestrel", "location": "St. Paul's United Church", "source_name": "Estevan Arts Council"})[0] == "Arts"
+
+ambig = {"title": "Friday Evening Special Event", "location": "Main Street", "source_name": "Local Org"}
+assert classify_event_hybrid(ambig, ollama_enabled=False)[:2] == ("Community", "default_community")
+
+class MockOllama(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 0:
+            self.rfile.read(length)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        payload = json.dumps({"response": "Arts"}).encode("utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+    def log_message(self, *args):
+        return
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockOllama)
+t = threading.Thread(target=srv.serve_forever, daemon=True)
+t.start()
+try:
+    port = srv.server_address[1]
+    res = classify_event_hybrid(ambig, ollama_enabled=True, ollama_url=f"http://127.0.0.1:{port}/api/generate", ollama_model="mock-py")
+    assert res == ("Arts", "llm_fallback", "ollama:mock-py"), f"Unexpected {res}"
+    res_offline = classify_event_hybrid(ambig, ollama_enabled=True, ollama_url="http://127.0.0.1:9/api/generate", ollama_timeout=0.3)
+    assert res_offline[:2] == ("Community", "default_community")
+finally:
+    srv.shutdown()
+    srv.server_close()
+
+print("phase2-python-ok")
+`;
+  const { stdout: pyOut } = await execFileAsync('python', ['-c', pyScript], { cwd: repoRoot, encoding: 'utf8' });
+  assert.match(pyOut, /phase2-python-ok/);
+
+  // 5. PUT /api/events/:id sets category_locked=1 & manual_override; POST /api/admin/reclassify skips locked rows
+  const loginRes = await request('/api/session', 'POST', { password: 'test-password-long' });
+  assert.equal(loginRes.status, 200);
+  const adminCookie = loginRes.headers.get('set-cookie').split(';')[0];
+  try {
+    const unlockedIns = db.prepare(`INSERT INTO events (
+      title, description, start_time, location, municipality, category, source_name, source_url, status, category_locked
+    ) VALUES (?, ?, '2027-12-15T19:00', ?, 'Weyburn', 'Other', 'Weyburn Tourism Events', ?, 'pending', 0)`).run(
+      'Weyburn Red Wings VS. Humboldt Broncos',
+      'Regular Season Game',
+      'Whitecap Resources Centre',
+      'https://weyburntourism.com/event/reclassify-unlocked-1',
+    );
+    const lockedIns = db.prepare(`INSERT INTO events (
+      title, description, start_time, location, municipality, category, source_name, source_url, status, category_locked
+    ) VALUES (?, ?, '2027-12-16T19:00', ?, 'Weyburn', 'Other', 'Weyburn Tourism Events', ?, 'pending', 0)`).run(
+      'Estevan Bruins vs. Weyburn Red Wings',
+      'Regular Season Game',
+      'Whitecap Resources Centre',
+      'https://weyburntourism.com/event/reclassify-locked-1',
+    );
+    const unlockedId = Number(unlockedIns.lastInsertRowid);
+    const lockedId = Number(lockedIns.lastInsertRowid);
+
+    const putRes = await fetch(`${base}/api/events/${lockedId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ category: 'Family' }),
+    });
+    assert.equal(putRes.status, 200);
+    const afterPut = getEvent(lockedId);
+    assert.equal(afterPut.category, 'Family');
+    assert.equal(afterPut.category_locked, 1);
+    assert.equal(afterPut.classification_source, 'manual_override');
+
+    assert.equal((await request('/api/admin/reclassify', 'POST', {})).status, 401);
+    const reclassifyRes = await fetch(`${base}/api/admin/reclassify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: '{}',
+    });
+    assert.equal(reclassifyRes.status, 200);
+    const reclassifyBody = await reclassifyRes.json();
+    assert.equal(reclassifyBody.ok, true);
+    assert.ok(reclassifyBody.lockedSkipped >= 1);
+    assert.equal(getEvent(unlockedId).category, 'Sports');
+    assert.equal(getEvent(lockedId).category, 'Family');
+    assert.equal(getEvent(lockedId).category_locked, 1);
+  } finally {
+    await fetch(`${base}/api/session`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: '{}',
+    });
+  }
+});
+
+test('Estevan collectors: ActiveNet, Library PDF/HTML, and Regional Legions/Churches/Villages offline fixtures & v3 ingest', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const collectorScript = `
+import http.server
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import zlib
+from contextlib import redirect_stdout
+
+from python_scraper.fetcher import BlockedDomainError, PoliteFetcher
+from python_scraper.normalizer import normalize_event
+from python_scraper.run import run_collection
+from python_scraper.sources import (
+    EstevanActiveNetSource,
+    EstevanCommunitySource,
+    EstevanLibrarySource,
+    inspect_feed_sources,
+    load_sources,
+)
+from python_scraper.sources.estevan_activenet import (
+    is_public_session,
+    normalize_estevan_facility,
+    parse_activenet_html,
+    parse_activenet_payload,
+)
+from python_scraper.sources.estevan_community import normalize_community_venue
+from python_scraper.sources.estevan_library import (
+    discover_library_pdf_links,
+    extract_pdf_text,
+    parse_library_pdf_text,
+)
+
+def build_test_pdf(lines, compress=False):
+    stream_lines = ["BT", "/F1 12 Tf", "72 720 Td"]
+    for idx, line in enumerate(lines):
+        escaped = line.replace("\\\\", "\\\\\\\\").replace("(", "\\\\(").replace(")", "\\\\)")
+        if idx > 0:
+            stream_lines.append("0 -18 Td")
+        stream_lines.append(f"({escaped}) Tj")
+    stream_lines.append("ET")
+    raw_stream = "\\n".join(stream_lines).encode("latin-1")
+    if compress:
+        payload = zlib.compress(raw_stream)
+        dict_part = f"<< /Length {len(payload)} /Filter /FlateDecode >>".encode("latin-1")
+    else:
+        payload = raw_stream
+        dict_part = f"<< /Length {len(payload)} >>".encode("latin-1")
+    obj = b"4 0 obj\\n" + dict_part + b"\\nstream\\n" + payload + b"\\nendstream\\nendobj\\n"
+    return (
+        b"%PDF-1.4\\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\\n"
+        + obj
+        + b"%%EOF\\n"
+    )
+
+# 1. Policy assertions: examples disabled + DENIED_DOMAINS enforced across all 3 collectors
+assert load_sources("python_scraper/sources/sources.example.json") == []
+fetcher_policy = PoliteFetcher(min_delay_seconds=0)
+for blocked_url in (
+    "https://estevan.gwevents.ca/events",
+    "https://discoverestevan.com/events",
+):
+    for src in (
+        EstevanActiveNetSource(feed_url=blocked_url, enabled=True),
+        EstevanLibrarySource(feed_url=blocked_url, enabled=True),
+        EstevanCommunitySource(feed_url=blocked_url, enabled=True),
+    ):
+        try:
+            src.collect(fetcher_policy)
+            raise AssertionError(f"Expected BlockedDomainError for {blocked_url}")
+        except BlockedDomainError:
+            pass
+
+# 2. Pure unit assertions for ActiveNet filtering, facility mapping, and HTML fallback
+assert is_public_session("Family Swim") is True
+assert is_public_session("Stick & Puck") is True
+assert is_public_session("Private Ice Rental - U15") is False
+assert is_public_session("Pool Maintenance Closure") is False
+assert normalize_estevan_facility("Access Communications Aquatic") == "Access Communications Aquatic Centre"
+assert normalize_estevan_facility("Power Dodge Arena Ice") == "Power Dodge Arena"
+assert normalize_estevan_facility("Affinity Place Rink") == "Affinity Place"
+
+activenet_json = {
+    "body": {
+        "center_events": [
+            {
+                "center_name": "Estevan Pool & Aquatic Centre",
+                "events": [
+                    {"id": 101, "title": "Public Swim", "start_time": "2027-12-05T13:00:00", "end_time": "2027-12-05T16:00:00"},
+                    {"id": 102, "title": "Lane Swim", "start_time": "2027-12-05T07:00:00", "end_time": "2027-12-05T08:30:00"},
+                    {"id": 103, "title": "Family Swim", "start_time": "2027-12-06T14:00:00", "end_time": "2027-12-06T16:00:00"},
+                    {"id": 104, "title": "Parent & Tot Swim", "start_time": "2027-12-07T09:30:00", "end_time": "2027-12-07T11:00:00"},
+                    {"id": 105, "title": "Pool Maintenance Closure", "start_time": "2027-12-08T08:00:00", "end_time": "2027-12-08T12:00:00"},
+                ],
+            },
+            {
+                "center_name": "Affinity Place",
+                "events": [
+                    {"id": 201, "title": "Public Skating", "start_time": "2027-12-06T18:00:00", "end_time": "2027-12-06T19:30:00"},
+                    {"id": 202, "title": "Adult Shinny", "start_time": "2027-12-07T12:00:00", "end_time": "2027-12-07T13:00:00"},
+                    {"id": 203, "title": "Private Ice Rental", "start_time": "2027-12-07T20:00:00", "end_time": "2027-12-07T21:30:00"},
+                ],
+            },
+            {
+                "center_name": "Power Dodge Arena",
+                "events": [
+                    {"id": 301, "title": "Stick & Puck", "start_time": "2027-12-08T15:30:00", "end_time": "2027-12-08T16:30:00"},
+                    {"id": 302, "title": "Holiday Skate", "start_time": "2027-12-26T13:00:00", "end_time": "2027-12-26T15:00:00"},
+                    {"id": 303, "title": "Birthday Party Rental", "start_time": "2027-12-27T14:00:00", "end_time": "2027-12-27T16:00:00"},
+                ],
+            },
+        ]
+    }
+}
+activenet_html_table = """
+<html><body><table>
+  <tr><td>Public Swim</td><td>Access Communications Aquatic Centre</td><td>2027-12-09</td><td>1:00 PM - 3:00 PM</td></tr>
+  <tr><td>Private Room Rental</td><td>Estevan Leisure Centre</td><td>2027-12-09</td><td>5:00 PM - 7:00 PM</td></tr>
+</table></body></html>
+"""
+html_sessions = parse_activenet_html(activenet_html_table)
+assert len(html_sessions) == 1 and html_sessions[0]["location"] == "Access Communications Aquatic Centre"
+
+# 3. Pure unit assertions for Library PDF extraction (uncompressed & FlateDecode)
+raw_pdf = build_test_pdf([
+    "December 2027 Program Calendar",
+    "Dec 10 10:30 AM - 11:30 AM Toddler Storytime",
+], compress=False)
+raw_text = extract_pdf_text(raw_pdf)
+raw_parsed = parse_library_pdf_text(raw_text)
+assert len(raw_parsed) == 1 and raw_parsed[0]["start_time"] == "2027-12-10T10:30"
+
+flate_pdf = build_test_pdf([
+    "December 2027 Estevan Public Library",
+    "Dec 11 10:30 AM - 11:30 AM Toddler Storytime",
+    "Dec 13 6:00 PM - 7:30 PM Adult Book Club",
+    "Dec 16 4:00 PM Teen Chess Club",
+], compress=True)
+flate_links = discover_library_pdf_links(
+    '<a href="/files/Board-Policy-2027.pdf">Board Policy</a>'
+    '<a href="/files/Estevan-December-2027-Program-Calendar.pdf">December 2027 Program Calendar</a>',
+    page_url="https://southeastlibrary.ca/branch/327",
+)
+assert len(flate_links) == 1 and flate_links[0].endswith("Estevan-December-2027-Program-Calendar.pdf")
+
+# 4. Pure unit assertions for Legions/Churches/Villages venue normalization
+assert normalize_community_venue(location="Estevan Legion Br 60") == ("Royal Canadian Legion Br. 60", "Estevan")
+assert normalize_community_venue(location="Bienfait Legion") == ("Bienfait Legion", "Bienfait")
+assert normalize_community_venue(location="Macoun Community Hall") == ("Macoun Community Hall", "Macoun")
+
+# 5. Serve local fixture endpoints over HTTP and run full dry-run Source Breakdown + return normalized events
+library_branch_html = """
+<html><body>
+  <h1>Estevan Public Library</h1>
+  <a href="/files/Board-Policy-2027.pdf">Governance Policy</a>
+  <a href="/files/Estevan-December-2027-Program-Calendar.pdf">Monthly Program Calendar PDF</a>
+</body></html>
+"""
+library_html_fallback = """
+<html><body>
+  <h1>Estevan Public Library</h1>
+  <div class="program-card"><h3>Family LEGO Club</h3><p>2027-12-18 2:00 PM - 3:30 PM</p></div>
+</body></html>
+"""
+community_html = """
+<html><body>
+  <article class="event-card">
+    <h3>Weekly Bingo</h3>
+    <span>2027-12-03</span><span>7:00 PM - 9:30 PM</span>
+    <span>Estevan Legion Br. 60</span>
+  </article>
+  <article class="event-card">
+    <h3>Weekly Bingo</h3>
+    <span>2027-12-10</span><span>7:00 PM - 9:30 PM</span>
+    <span>Estevan Legion Br. 60</span>
+  </article>
+  <article class="event-card">
+    <h3>Legion Dart Night</h3>
+    <span>2027-12-04</span><span>7:30 PM - 10:00 PM</span>
+    <span>Bienfait Legion</span>
+  </article>
+  <article class="event-card">
+    <h3>Wednesday Bible Study</h3>
+    <span>2027-12-09</span><span>7:00 PM - 8:30 PM</span>
+    <span>St. Paul's United Church, Estevan</span>
+  </article>
+  <article class="event-card">
+    <h3>Heritage Museum Evening</h3>
+    <span>2027-12-12</span><span>6:00 PM</span>
+    <span>Souris Valley Museum</span>
+  </article>
+</body></html>
+"""
+villages_ics = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:macoun-supper-1
+SUMMARY:Macoun Community Fowl Supper
+LOCATION:Macoun Memorial Hall
+DTSTART:20271211T173000
+END:VEVENT
+BEGIN:VEVENT
+UID:benson-social-1
+SUMMARY:Benson Community Social
+LOCATION:Benson Hall
+DTSTART:20271212T183000
+END:VEVENT
+BEGIN:VEVENT
+UID:lampman-market-1
+SUMMARY:Lampman Winter Craft Market
+LOCATION:Lampman Legion Hall
+DTSTART:20271213T100000
+END:VEVENT
+BEGIN:VEVENT
+UID:midale-skating-1
+SUMMARY:Midale Community Public Skating
+LOCATION:Midale Harry O Memorial Arena
+DTSTART:20271214T140000
+END:VEVENT
+END:VCALENDAR
+"""
+
+class FixtureHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        del format, args
+
+    def do_GET(self):
+        if self.path == "/robots.txt":
+            body = b"User-agent: *\\nAllow: /\\n"
+            ctype = "text/plain"
+        elif self.path.startswith("/activenet/events.json"):
+            body = json.dumps(activenet_json).encode("utf-8")
+            ctype = "application/json"
+        elif self.path == "/library/branch/327":
+            body = library_branch_html.encode("utf-8")
+            ctype = "text/html"
+        elif self.path == "/library/no-pdf":
+            body = library_html_fallback.encode("utf-8")
+            ctype = "text/html"
+        elif self.path == "/files/Estevan-December-2027-Program-Calendar.pdf":
+            body = flate_pdf
+            ctype = "application/pdf"
+        elif self.path == "/community/estevan":
+            body = community_html.encode("utf-8")
+            ctype = "text/html"
+        elif self.path == "/community/villages.ics":
+            body = villages_ics.encode("utf-8")
+            ctype = "text/calendar"
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+port = srv.server_port
+thread = threading.Thread(target=srv.serve_forever, daemon=True)
+thread.start()
+
+try:
+    base_url = f"http://127.0.0.1:{port}"
+    # Verify HTML fallback directly when no PDF links are present
+    lib_fallback_src = EstevanLibrarySource(feed_url=f"{base_url}/library/no-pdf", enabled=True)
+    lib_fallback_events = lib_fallback_src.collect(PoliteFetcher(min_delay_seconds=0))
+    assert len(lib_fallback_events) == 1
+    assert lib_fallback_events[0]["municipality"] == "Estevan"
+    assert lib_fallback_events[0]["location"] == "Estevan Public Library"
+
+    cfg = {
+        "sources": [
+            {
+                "source_id": "estevan-pool-rinks-activenet",
+                "name": "Estevan Pool & Rinks",
+                "municipality": "Estevan",
+                "format": "activenet",
+                "feed_url": f"{base_url}/activenet/events.json",
+                "enabled": True,
+            },
+            {
+                "source_id": "estevan-public-library",
+                "name": "Estevan Public Library",
+                "municipality": "Estevan",
+                "format": "library_pdf",
+                "feed_url": f"{base_url}/library/branch/327",
+                "enabled": True,
+            },
+            {
+                "source_id": "estevan-regional-community",
+                "name": "Estevan/Regional Legions & Community",
+                "municipality": "Estevan",
+                "format": "community_regional",
+                "feed_url": f"{base_url}/community/estevan",
+                "extra_feed_urls": [f"{base_url}/community/villages.ics"],
+                "enabled": True,
+            },
+        ]
+    }
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tmp_cfg:
+        json.dump(cfg, tmp_cfg)
+        cfg_path = tmp_cfg.name
+    try:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = run_collection(dry_run=True, sources_config=cfg_path)
+        assert rc == 0
+        dry_payload = json.loads(buf.getvalue())
+    finally:
+        os.unlink(cfg_path)
+
+    print(json.dumps(dry_payload))
+finally:
+    srv.shutdown()
+    srv.server_close()
+`;
+
+  const pyRes = await execFileAsync('python', ['-c', collectorScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  const dryRun = JSON.parse(pyRes.stdout.trim());
+
+  // 1. Source breakdown contains clear names and expected fetched/kept counts
+  const bySource = Object.fromEntries(dryRun.sources.map(s => [s.name, s]));
+  assert.equal(bySource['Estevan Pool & Rinks'].fetched, 8);
+  assert.equal(bySource['Estevan Pool & Rinks'].kept, 8);
+  assert.equal(bySource['Estevan Public Library'].fetched, 3);
+  assert.equal(bySource['Estevan Public Library'].kept, 3);
+  assert.equal(bySource['Estevan/Regional Legions & Community'].fetched, 9);
+  assert.equal(bySource['Estevan/Regional Legions & Community'].kept, 9);
+
+  const byTitle = new Map();
+  for (const ev of dryRun.events) {
+    if (!byTitle.has(ev.title)) byTitle.set(ev.title, []);
+    byTitle.get(ev.title).push(ev);
+  }
+
+  // ActiveNet classification & venue verification
+  assert.equal(byTitle.get('Family Swim')[0].category, 'Family');
+  assert.equal(byTitle.get('Parent & Tot Swim')[0].category, 'Family');
+  assert.equal(byTitle.get('Lane Swim')[0].category, 'Sports');
+  assert.equal(byTitle.get('Public Skating')[0].category, 'Sports');
+  assert.equal(byTitle.get('Adult Shinny')[0].category, 'Sports');
+  assert.equal(byTitle.get('Stick & Puck')[0].category, 'Sports');
+  assert.equal(byTitle.get('Stick & Puck')[0].location, 'Power Dodge Arena');
+  assert.equal(byTitle.get('Family Swim')[0].location, 'Access Communications Aquatic Centre');
+  assert.equal(byTitle.get('Public Skating')[0].location, 'Affinity Place');
+  assert.equal(byTitle.get('Private Ice Rental'), undefined);
+  assert.equal(byTitle.get('Pool Maintenance Closure'), undefined);
+
+  // Library verification
+  assert.equal(byTitle.get('Toddler Storytime')[0].municipality, 'Estevan');
+  assert.equal(byTitle.get('Toddler Storytime')[0].location, 'Estevan Public Library');
+  assert.equal(byTitle.get('Adult Book Club')[0].category, 'Community');
+
+  // Legions, Churches, Museum, and surrounding villages verification
+  const bingos = byTitle.get('Weekly Bingo');
+  assert.equal(bingos.length, 2);
+  assert.equal(bingos[0].location, 'Royal Canadian Legion Br. 60');
+  assert.equal(bingos[0].municipality, 'Estevan');
+  assert.equal(bingos[0].category, 'Community');
+  assert.notEqual(bingos[0].content_hash, bingos[1].content_hash);
+  assert.equal(byTitle.get('Legion Dart Night')[0].location, 'Bienfait Legion');
+  assert.equal(byTitle.get('Legion Dart Night')[0].municipality, 'Bienfait');
+  assert.equal(byTitle.get('Legion Dart Night')[0].category, 'Community');
+  assert.equal(byTitle.get('Wednesday Bible Study')[0].category, 'Community');
+  assert.equal(byTitle.get('Macoun Community Fowl Supper')[0].municipality, 'Macoun');
+  assert.equal(byTitle.get('Benson Community Social')[0].municipality, 'Benson');
+  assert.equal(byTitle.get('Lampman Winter Craft Market')[0].municipality, 'Lampman');
+  assert.equal(byTitle.get('Midale Community Public Skating')[0].municipality, 'Midale');
+
+  // 2. Push collected events twice via POST /api/ingest and assert v3 metadata + idempotent dedup
+  const firstIngest = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-ingest-key': INGEST_KEY },
+    body: JSON.stringify({ events: dryRun.events }),
+  });
+  assert.equal(firstIngest.status, 200);
+  const firstSummary = await firstIngest.json();
+  assert.equal(firstSummary.created, dryRun.events.length);
+  assert.equal(firstSummary.errors.length, 0);
+
+  const insertedRow = db.prepare("SELECT category, content_hash, raw_payload_json, classification_source, classifier_version FROM events WHERE title = 'Weekly Bingo' LIMIT 1").get();
+  assert.equal(insertedRow.category, 'Community');
+  assert.match(insertedRow.content_hash, /^[a-f0-9]{64}$/);
+  assert.ok(insertedRow.raw_payload_json.includes('Royal Canadian Legion Br. 60'));
+  assert.ok(insertedRow.classifier_version);
+
+  const secondIngest = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-ingest-key': INGEST_KEY },
+    body: JSON.stringify({ events: dryRun.events }),
+  });
+  assert.equal(secondIngest.status, 200);
+  const secondSummary = await secondIngest.json();
+  assert.equal(secondSummary.created, 0);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS count FROM events WHERE title = 'Weekly Bingo'").get().count,
+    2,
+  );
+});
+
+test('metadata-only re-scrapes do not create proposed Source update cards', async () => {
+  const { INTERNAL_METADATA_FIELDS } = await import('../services/ingestion.js');
+  const sourceUrl = 'https://example.org/events/meta-only-test';
+  const basePayload = {
+    title: 'Estevan Pottery Open Studio',
+    description: 'Drop-in open ceramics studio session.',
+    start_time: '2030-06-15T18:00',
+    end_time: '2030-06-15T20:00',
+    location: 'Estevan Leisure Centre',
+    municipality: 'Estevan',
+    source_name: 'Estevan Arts Feed',
+    source_url: sourceUrl,
+    external_source_id: 'estevan-arts-meta',
+    external_uid: 'pottery-open-studio-1',
+    classification_source: 'keyword_rule',
+    classifier_version: 'rule-v3',
+    raw_payload_json: JSON.stringify({ title: 'Estevan Pottery Open Studio', pass: 1 }),
+  };
+
+  const firstRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-ingest-key': INGEST_KEY },
+    body: JSON.stringify({ events: [basePayload] }),
+  });
+  assert.equal(firstRes.status, 200);
+  const firstBody = await firstRes.json();
+  assert.equal(firstBody.created, 1);
+  const eventIdCreated = firstBody.results[0].id;
+
+  // Approve event and simulate a legacy snapshot containing stale internal metadata fields
+  db.prepare("UPDATE events SET status = 'approved' WHERE id = ?").run(eventIdCreated);
+  const initialSourceRow = db.prepare('SELECT * FROM source_events WHERE event_id = ?').get(eventIdCreated);
+  const initialSnapshotObj = JSON.parse(initialSourceRow.snapshot);
+  for (const internalKey of INTERNAL_METADATA_FIELDS) {
+    assert.equal(Object.hasOwn(initialSnapshotObj, internalKey), false, `Snapshot must exclude ${internalKey}`);
+  }
+  const legacySnapshot = JSON.stringify({
+    ...initialSnapshotObj,
+    raw_payload_json: '{"legacy":true}',
+    content_hash: '0'.repeat(64),
+    classification_source: 'legacy',
+    classifier_version: 'rule-v1',
+    category_locked: 0,
+    updated_at: '2025-01-01T00:00:00Z',
+  });
+  db.prepare('UPDATE source_events SET snapshot = ? WHERE event_id = ?').run(legacySnapshot, eventIdCreated);
+
+  // Re-scrape with altered internal metadata only -> must be unchanged and proposed must stay null
+  const metaOnlyRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-ingest-key': INGEST_KEY },
+    body: JSON.stringify({
+      events: [{
+        ...basePayload,
+        classification_source: 'llm_fallback',
+        classifier_version: 'ollama:llama3.2:3b',
+        raw_payload_json: JSON.stringify({ title: 'Estevan Pottery Open Studio', pass: 2, note: 're-scraped' }),
+      }],
+    }),
+  });
+  assert.equal(metaOnlyRes.status, 200);
+  const metaOnlyBody = await metaOnlyRes.json();
+  assert.equal(metaOnlyBody.unchanged, 1);
+  assert.equal(metaOnlyBody.updated, 0);
+
+  const afterMetaRow = db.prepare('SELECT * FROM source_events WHERE event_id = ?').get(eventIdCreated);
+  assert.equal(afterMetaRow.proposed, null);
+  const upgradedSnapshotObj = JSON.parse(afterMetaRow.snapshot);
+  for (const internalKey of INTERNAL_METADATA_FIELDS) {
+    assert.equal(Object.hasOwn(upgradedSnapshotObj, internalKey), false, `Upgraded snapshot must exclude ${internalKey}`);
+  }
+
+  // Re-scrape with an actual visible listing change -> proposes an update without internal metadata keys
+  const visibleChangeRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-ingest-key': INGEST_KEY },
+    body: JSON.stringify({
+      events: [{
+        ...basePayload,
+        location: 'Signal Hill Arts Centre',
+      }],
+    }),
+  });
+  assert.equal(visibleChangeRes.status, 200);
+  const visibleChangeBody = await visibleChangeRes.json();
+  assert.equal(visibleChangeBody.updated, 1);
+
+  const afterVisibleRow = db.prepare('SELECT * FROM source_events WHERE event_id = ?').get(eventIdCreated);
+  assert.ok(afterVisibleRow.proposed);
+  const proposedObj = JSON.parse(afterVisibleRow.proposed);
+  assert.equal(proposedObj.location, 'Signal Hill Arts Centre');
+  for (const internalKey of INTERNAL_METADATA_FIELDS) {
+    assert.equal(Object.hasOwn(proposedObj, internalKey), false, `Proposed JSON must exclude ${internalKey}`);
+  }
+});
+
+test('collector runner tracks running state, blocks concurrent 409, and exposes status endpoint', async () => {
+  const { createCollectorRunner } = await import('../services/collectorService.js');
+  const { createApp } = await import('../app.js');
+
+  // Unauthenticated request to status endpoint is rejected cleanly
+  const unauthStatus = await request('/api/admin/scrape/status');
+  assert.equal(unauthStatus.status, 401);
+  assert.deepEqual(Object.keys(await unauthStatus.json()), ['error']);
+
+  let gateResolve;
+  const gatePromise = new Promise(resolve => { gateResolve = resolve; });
+  const runner = createCollectorRunner({
+    ingestApiKey: INGEST_KEY,
+    execCollector: async () => {
+      await gatePromise;
+      return {
+        stdout: JSON.stringify({
+          dry_run: false,
+          active_feeds: 0,
+          disabled_count: 10,
+          fetched: 0,
+          accepted: 0,
+          created: 0,
+          updated: 0,
+          unchanged: 0,
+          duplicates: 0,
+          filtered: 0,
+          errors: [],
+          sources: [],
+          message: 'Collector ran: controlled test run complete.',
+        }),
+        stderr: '',
+      };
+    },
+  });
+
+  assert.equal(runner.getStatus().running, false);
+
+  const isolatedServer = createApp({
+    adminPassword: 'status-test-password',
+    sessionSecret: 'status-test-session-secret',
+    ingestApiKey: INGEST_KEY,
+    collectorRunner: runner,
+  }).listen(0, '127.0.0.1');
+  await new Promise(resolve => isolatedServer.once('listening', resolve));
+  const isoBase = `http://127.0.0.1:${isolatedServer.address().port}`;
+  try {
+    const loginRes = await fetch(`${isoBase}/api/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'status-test-password' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const isoCookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+    const idleStatusRes = await fetch(`${isoBase}/api/admin/scrape/status`, {
+      headers: { Cookie: isoCookie },
+    });
+    assert.equal(idleStatusRes.status, 200);
+    assert.equal((await idleStatusRes.json()).running, false);
+
+    // Start run in background without resolving gate yet
+    const scrapePromise = fetch(`${isoBase}/api/admin/scrape`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: isoCookie },
+      body: '{}',
+    });
+
+    for (let attempt = 0; attempt < 20 && !runner.getStatus().running; attempt++) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+    assert.equal(runner.getStatus().running, true);
+
+    const activeStatusRes = await fetch(`${isoBase}/api/admin/scrape/status`, {
+      headers: { Cookie: isoCookie },
+    });
+    assert.equal(activeStatusRes.status, 200);
+    const activeStatus = await activeStatusRes.json();
+    assert.equal(activeStatus.running, true);
+    assert.ok(activeStatus.startedAt);
+
+    // Concurrent POST /api/admin/scrape rejects with 409 while active
+    const conflictRes = await fetch(`${isoBase}/api/admin/scrape`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: isoCookie },
+      body: '{}',
+    });
+    assert.equal(conflictRes.status, 409);
+
+    gateResolve();
+    const scrapeRes = await scrapePromise;
+    assert.equal(scrapeRes.status, 200);
+    const scrapeBody = await scrapeRes.json();
+    assert.equal(scrapeBody.ok, true);
+
+    const doneStatusRes = await fetch(`${isoBase}/api/admin/scrape/status`, {
+      headers: { Cookie: isoCookie },
+    });
+    assert.equal(doneStatusRes.status, 200);
+    const doneStatus = await doneStatusRes.json();
+    assert.equal(doneStatus.running, false);
+    assert.ok(doneStatus.finishedAt);
+    assert.equal(doneStatus.lastResult.message, 'Collector ran: controlled test run complete.');
+  } finally {
+    gateResolve?.();
+    await new Promise(resolve => isolatedServer.close(resolve));
+  }
+});
+
+test('4-pattern collectors, regional venue/First Nation normalization, unchanged skip, and circuit breaker', async () => {
+  const { normalizeMunicipality } = await import('../services/validation.js');
+
+  // Verify Node <-> Python municipality/First Nation alias parity
+  assert.equal(normalizeMunicipality(null, 'Bear Claw Casino', 'Carlyle Lake, SK'), 'White Bear First Nations');
+  assert.equal(normalizeMunicipality(null, 'Carlyle Lake Community Hall', ''), 'White Bear First Nations');
+  assert.equal(normalizeMunicipality(null, 'Carlyle Memorial Hall', 'Carlyle, SK'), 'Carlyle');
+  assert.equal(normalizeMunicipality(null, 'Ocean Man Community Centre', ''), 'Ocean Man First Nation');
+  assert.equal(normalizeMunicipality(null, 'Pheasant Rump Nakota Cultural Hall', ''), 'Pheasant Rump Nakota First Nation');
+
+  const script = `
+import http.server
+import io
+import json
+import os
+import tempfile
+import threading
+import zlib
+from contextlib import redirect_stdout
+
+from python_scraper.fetcher import BlockedDomainError, PoliteFetcher
+from python_scraper.normalizer import normalize_event
+from python_scraper.run import run_collection
+from python_scraper.sources import (
+    EstevanMunicipalSource,
+    IcsFeedSource,
+    PdfScheduleSource,
+    RegionalHubSource,
+    ScheduleApiSource,
+    SourceHealthTracker,
+    load_sources,
+)
+from python_scraper.venues import normalize_venue_and_municipality
+
+def build_test_pdf(lines, compress=False):
+    stream_lines = ["BT", "/F1 12 Tf", "72 720 Td"]
+    for idx, line in enumerate(lines):
+        escaped = line.replace("\\\\", "\\\\\\\\").replace("(", "\\\\(").replace(")", "\\\\)")
+        if idx > 0:
+            stream_lines.append("0 -18 Td")
+        stream_lines.append(f"({escaped}) Tj")
+    stream_lines.append("ET")
+    raw_stream = "\\n".join(stream_lines).encode("latin-1")
+    if compress:
+        payload = zlib.compress(raw_stream)
+        dict_part = f"<< /Length {len(payload)} /Filter /FlateDecode >>".encode("latin-1")
+    else:
+        payload = raw_stream
+        dict_part = f"<< /Length {len(payload)} >>".encode("latin-1")
+    obj = b"4 0 obj\\n" + dict_part + b"\\nstream\\n" + payload + b"\\nendstream\\nendobj\\n"
+    return (
+        b"%PDF-1.4\\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\\n"
+        + obj
+        + b"%%EOF\\n"
+    )
+
+# 1. Policy assertions: all example sources disabled + DENIED_DOMAINS enforced
+assert load_sources("python_scraper/sources/sources.example.json") == []
+policy_fetcher = PoliteFetcher(min_delay_seconds=0)
+for bad_url in ("https://discoverestevan.com/events", "https://estevan.gwevents.ca/events"):
+    for src in (
+        EstevanMunicipalSource(feed_url=bad_url, routes=["/events/"], enabled=True),
+        ScheduleApiSource(name="Bad", source_id="bad-sched", feed_url=bad_url, enabled=True),
+        RegionalHubSource(feed_url=bad_url, enabled=True),
+        PdfScheduleSource(name="Bad", source_id="bad-pdf", feed_url=bad_url, enabled=True),
+        IcsFeedSource(feed_url=bad_url, enabled=True),
+    ):
+        try:
+            src.collect(policy_fetcher)
+            raise AssertionError(f"Expected BlockedDomainError for {bad_url}")
+        except BlockedDomainError:
+            pass
+
+# 2. Venue, town & First Nation dictionary assertions
+expected_estevan_venues = [
+    ("Affinity Place Rink", "Affinity Place"),
+    ("Estevan Leisure Centre", "Estevan Leisure Centre"),
+    ("Access Communications Aquatic Centre", "Access Communications Aquatic Centre"),
+    ("Power Dodge Arena", "Power Dodge Arena"),
+    ("Power Dodge Curling Centre", "Power Dodge Curling Centre"),
+    ("Souris Valley Museum", "Souris Valley Museum"),
+    ("Orpheum Theatre", "Orpheum Theatre"),
+    ("Estevan Arts Council Art Room", "Estevan Arts Council"),
+    ("Estevan Legion Br. 60", "Royal Canadian Legion Br. 60"),
+]
+for raw_venue, expected_clean in expected_estevan_venues:
+    clean_v, resolved_m = normalize_venue_and_municipality(location=raw_venue)
+    assert clean_v == expected_clean, f"Expected {expected_clean}, got {clean_v}"
+    assert resolved_m == "Estevan", f"Expected Estevan for {raw_venue}, got {resolved_m}"
+
+for town in ("Estevan", "Weyburn", "Macoun", "Bienfait", "Carlyle", "Oxbow", "Lampman", "Midale", "Stoughton", "Carnduff", "Alameda"):
+    _, resolved = normalize_venue_and_municipality(location=f"{town} Community Hall")
+    assert resolved == town, f"Expected {town}, got {resolved}"
+
+assert normalize_venue_and_municipality(location="Ocean Man Cultural Grounds") == ("Ocean Man Cultural Grounds", "Ocean Man First Nation")
+assert normalize_venue_and_municipality(location="Pheasant Rump Nakota Community Hall") == ("Pheasant Rump Nakota Community Hall", "Pheasant Rump Nakota First Nation")
+assert normalize_venue_and_municipality(location="Bear Claw Casino & Hotel") == ("Bear Claw Casino & Hotel", "White Bear First Nations")
+assert normalize_venue_and_municipality(location="Bear Claw Cultural Grounds") == ("Bear Claw Cultural Grounds", "White Bear First Nations")
+assert normalize_venue_and_municipality(location="Carlyle Lake Recreation Hall") == ("Carlyle Lake Recreation Hall", "White Bear First Nations")
+
+# 3. Local HTTP fixtures for all 4 collector patterns + unchanged cache + circuit breaker
+events_html = """
+<html><body>
+  <article class="event-card"><h3>Souris Valley Cultural Gala</h3><time datetime="2028-02-10T19:00">2028-02-10</time><span class="venue">Souris Valley Museum</span></article>
+  <article class="event-card"><h3>Facility Rental Rates & Fee Schedule</h3><time datetime="2028-02-11T09:00">2028-02-11</time><span>City of Estevan</span></article>
+</body></html>
+"""
+news_html = """
+<html><body>
+  <article class="news-card"><h3>City Council Regular Meeting</h3><time datetime="2028-02-14T17:00">2028-02-14</time><span class="venue">Estevan City Hall</span></article>
+  <article class="news-card"><h3>Pool Admission Policy Handbook</h3><time datetime="2028-02-14T08:00">2028-02-14</time><span>Access Communications Aquatic Centre</span></article>
+</body></html>
+"""
+ice_html = """
+<html><body><table>
+  <tr><td>Public Skating</td><td>Power Dodge Arena</td><td>2028-02-15</td><td>6:00 PM - 7:30 PM</td></tr>
+  <tr><td>Adult Shinny</td><td>Affinity Place</td><td>2028-02-16</td><td>12:00 PM - 1:00 PM</td></tr>
+  <tr><td>Private Ice Rental</td><td>Power Dodge Arena</td><td>2028-02-16</td><td>8:00 PM - 9:30 PM</td></tr>
+</table></body></html>
+"""
+aquatic_html = """
+<html><body><table>
+  <tr><td>Public Swim</td><td>Access Communications Aquatic Centre</td><td>2028-02-17</td><td>1:00 PM - 3:00 PM</td></tr>
+  <tr><td>Family Swim</td><td>Access Communications Aquatic Centre</td><td>2028-02-18</td><td>2:00 PM - 4:00 PM</td></tr>
+  <tr><td>Lane Swim</td><td>Access Communications Aquatic Centre</td><td>2028-02-19</td><td>7:00 AM - 8:30 AM</td></tr>
+  <tr><td>Pool Maintenance Closure</td><td>Access Communications Aquatic Centre</td><td>2028-02-20</td><td>8:00 AM - 12:00 PM</td></tr>
+</table></body></html>
+"""
+fitness_html = """
+<html><body><table>
+  <tr><td>Drop-In Fitness</td><td>Estevan Leisure Centre</td><td>2028-02-21</td><td>5:30 PM - 6:30 PM</td></tr>
+  <tr><td>Private Room Rental</td><td>Estevan Leisure Centre</td><td>2028-02-21</td><td>7:00 PM - 9:00 PM</td></tr>
+</table></body></html>
+"""
+hockeytech_json = json.dumps({
+    "SiteKit": {
+        "Schedule": [
+            {
+                "game_id": "sjhl-901",
+                "date_played": "2028-02-22",
+                "schedule_time": "7:00 pm",
+                "home_team_name": "Estevan Bruins",
+                "visiting_team_name": "Weyburn Red Wings",
+                "venue_name": "Affinity Place",
+                "league_name": "SJHL",
+            },
+            {
+                "game_id": "sjhl-902",
+                "date_played": "2028-02-24",
+                "schedule_time": "7:00 pm",
+                "home_team_name": "Weyburn Red Wings",
+                "visiting_team_name": "Estevan Bruins",
+                "venue_name": "Whitecap Resources Centre",
+                "league_name": "SJHL",
+            },
+        ]
+    }
+})
+regional_hub_html = """
+<html><head>
+<script type="application/ld+json">
+[
+  {
+    "@context": "https://schema.org",
+    "@type": "Event",
+    "name": "Orpheum Classic Film Night",
+    "startDate": "2028-03-02T19:30",
+    "location": {"@type": "Place", "name": "Orpheum Theatre"}
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "Event",
+    "name": "Carlyle Community Pancake Breakfast",
+    "startDate": "2028-03-03T08:30",
+    "location": {"@type": "Place", "name": "Carlyle Memorial Hall", "address": {"addressLocality": "Carlyle", "addressRegion": "SK"}}
+  }
+]
+</script>
+</head><body>
+  <article class="event-card">
+    <h3>Macoun Heritage Supper</h3>
+    <time datetime="2028-03-04T17:30">2028-03-04</time>
+    <span class="location">Macoun Memorial Hall</span>
+  </article>
+  <article class="event-card">
+    <h3>Oxbow Winter Curling Mixer</h3>
+    <time datetime="2028-03-05T14:00">2028-03-05</time>
+    <span class="municipality">Oxbow</span>
+  </article>
+  <article class="event-card">
+    <h3>Ocean Man Elders Tea</h3>
+    <time datetime="2028-03-06T13:00">2028-03-06</time>
+    <span class="location">Ocean Man Community Hall</span>
+  </article>
+  <article class="event-card">
+    <h3>White Bear Lake Winter Gathering</h3>
+    <time datetime="2028-03-07T15:00">2028-03-07</time>
+    <span class="location">Carlyle Lake Recreation Centre</span>
+  </article>
+</body></html>
+"""
+library_page_html = '<html><body><a href="/files/Carlyle-Feb-2028-Calendar.pdf">Carlyle Library Program Calendar PDF</a></body></html>'
+library_pdf_bytes = build_test_pdf([
+    "February 2028 Carlyle Public Library",
+    "Feb 12 10:30 AM - 11:30 AM Family Storytime",
+], compress=True)
+rec_pdf_bytes = build_test_pdf([
+    "February 2028 Access Communications Aquatic Centre",
+    "Feb 19 1:00 PM - 3:00 PM Family Swim",
+    "Feb 19 5:00 PM - 6:00 PM Private Pool Rental",
+], compress=True)
+legion_ics = "\\r\\n".join([
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:legion-br60-2028",
+    "DTSTART:20280310T180000",
+    "SUMMARY:Friday Chase the Ace",
+    "LOCATION:Estevan Legion Br. 60",
+    "END:VEVENT",
+    "END:VCALENDAR",
+])
+church_ics = "\\r\\n".join([
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:bienfait-community-2028",
+    "DTSTART:20280312T173000",
+    "SUMMARY:Bienfait Community Supper",
+    "LOCATION:Bienfait Legion",
+    "END:VEVENT",
+    "END:VCALENDAR",
+])
+
+hits = {"legion": 0, "church": 0, "broken": 0}
+
+class FourPatternHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        del format, args
+
+    def do_GET(self):
+        if self.path == "/robots.txt":
+            body, ctype = b"User-agent: *\\nAllow: /\\n", "text/plain"
+        elif self.path == "/events/":
+            body, ctype = events_html.encode("utf-8"), "text/html"
+        elif self.path == "/news-room/":
+            body, ctype = news_html.encode("utf-8"), "text/html"
+        elif self.path == "/ice-schedule/":
+            body, ctype = ice_html.encode("utf-8"), "text/html"
+        elif self.path == "/aquatic-schedule/":
+            body, ctype = aquatic_html.encode("utf-8"), "text/html"
+        elif self.path == "/fitness-schedule/":
+            body, ctype = fitness_html.encode("utf-8"), "text/html"
+        elif self.path == "/hockeytech/schedule.json":
+            body, ctype = hockeytech_json.encode("utf-8"), "application/json"
+        elif self.path == "/regional-hub":
+            body, ctype = regional_hub_html.encode("utf-8"), "text/html"
+        elif self.path == "/library/carlyle":
+            body, ctype = library_page_html.encode("utf-8"), "text/html"
+        elif self.path == "/files/Carlyle-Feb-2028-Calendar.pdf":
+            body, ctype = library_pdf_bytes, "application/pdf"
+        elif self.path == "/files/Estevan-Aquatics-Feb-2028.pdf":
+            body, ctype = rec_pdf_bytes, "application/pdf"
+        elif self.path == "/legion.ics":
+            hits["legion"] += 1
+            if self.headers.get("If-None-Match") == '"legion-v1"':
+                self.send_response(304)
+                self.send_header("ETag", '"legion-v1"')
+                self.end_headers()
+                return
+            body = legion_ics.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/calendar")
+            self.send_header("ETag", '"legion-v1"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        elif self.path == "/church-no-etag.ics":
+            hits["church"] += 1
+            body, ctype = church_ics.encode("utf-8"), "text/calendar"
+        elif self.path == "/broken-feed.ics":
+            hits["broken"] += 1
+            self.send_response(500)
+            self.end_headers()
+            return
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FourPatternHandler)
+port = srv.server_port
+thread = threading.Thread(target=srv.serve_forever, daemon=True)
+thread.start()
+
+try:
+    base_url = f"http://127.0.0.1:{port}"
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        cache_file = os.path.join(tmp_dir, "http-cache.json")
+        health_file = os.path.join(tmp_dir, "health.json")
+        cfg_all_path = os.path.join(tmp_dir, "all-patterns.json")
+        cfg_cb_path = os.path.join(tmp_dir, "circuit-breaker.json")
+
+        cfg_all = {
+            "sources": [
+                {
+                    "source_id": "estevan-ca-multi",
+                    "name": "City of Estevan Multi-Route",
+                    "municipality": "Estevan",
+                    "format": "estevan_ca",
+                    "feed_url": f"{base_url}",
+                    "routes": ["/events/", "/news-room/", "/ice-schedule/", "/aquatic-schedule/", "/fitness-schedule/"],
+                    "enabled": True,
+                },
+                {
+                    "source_id": "estevan-bruins-sjhl",
+                    "name": "SJHL Schedule API",
+                    "municipality": "Estevan",
+                    "format": "schedule_api",
+                    "provider": "hockeytech",
+                    "feed_url": f"{base_url}/hockeytech/schedule.json",
+                    "enabled": True,
+                },
+                {
+                    "source_id": "explore-se-sask-hub",
+                    "name": "Explore SE Sask Hub",
+                    "municipality": "",
+                    "format": "regional_hub",
+                    "feed_url": f"{base_url}/regional-hub",
+                    "enabled": True,
+                },
+                {
+                    "source_id": "carlyle-library-pdf",
+                    "name": "Carlyle Branch PDF",
+                    "municipality": "",
+                    "format": "pdf_schedule",
+                    "feed_url": f"{base_url}/library/carlyle",
+                    "enabled": True,
+                },
+                {
+                    "source_id": "estevan-rec-pdf",
+                    "name": "Estevan Aquatic Rec PDF",
+                    "municipality": "Estevan",
+                    "format": "pdf_schedule",
+                    "public_only": True,
+                    "feed_url": f"{base_url}/files/Estevan-Aquatics-Feb-2028.pdf",
+                    "enabled": True,
+                },
+                {
+                    "source_id": "legion-ics-feed",
+                    "name": "Legion Br 60 ICS",
+                    "municipality": "Estevan",
+                    "format": "ics_feed",
+                    "feed_url": f"{base_url}/legion.ics",
+                    "enabled": True,
+                },
+                {
+                    "source_id": "church-no-etag-ics",
+                    "name": "Church Community ICS",
+                    "municipality": "",
+                    "format": "ics_feed",
+                    "feed_url": f"{base_url}/church-no-etag.ics",
+                    "enabled": True,
+                },
+            ]
+        }
+        with open(cfg_all_path, "w", encoding="utf-8") as fh:
+            json.dump(cfg_all, fh)
+
+        # Dry run #1: collect all 4 patterns
+        buf1 = io.StringIO()
+        with redirect_stdout(buf1):
+            rc1 = run_collection(dry_run=True, sources_config=cfg_all_path, cache_path=cache_file, health_path=health_file)
+        assert rc1 == 0
+        run1 = json.loads(buf1.getvalue())
+
+        events_by_source = {}
+        for ev in run1["events"]:
+            events_by_source.setdefault(ev["source_name"], []).append(ev)
+
+        # Check Pattern 1a (City of Estevan routes)
+        estevan_ca_titles = {ev["title"] for ev in events_by_source["City of Estevan Multi-Route"]}
+        assert estevan_ca_titles == {
+            "Souris Valley Cultural Gala",
+            "City Council Regular Meeting",
+            "Public Skating",
+            "Adult Shinny",
+            "Public Swim",
+            "Family Swim",
+            "Lane Swim",
+            "Drop-In Fitness",
+        }, f"Unexpected estevan_ca titles: {estevan_ca_titles}"
+        for ev in events_by_source["City of Estevan Multi-Route"]:
+            assert ev["municipality"] == "Estevan"
+        fitness_ev = next(ev for ev in events_by_source["City of Estevan Multi-Route"] if ev["title"] == "Drop-In Fitness")
+        assert fitness_ev["category"] == "Sports"
+
+        # Check Pattern 1b (HockeyTech SJHL schedule)
+        sjhl_events = events_by_source["SJHL Schedule API"]
+        assert len(sjhl_events) == 2
+        bruins_home = next(ev for ev in sjhl_events if ev["location"] == "Affinity Place")
+        assert bruins_home["title"] == "Estevan Bruins vs. Weyburn Red Wings"
+        assert bruins_home["municipality"] == "Estevan"
+        assert bruins_home["category"] == "Sports"
+        wings_home = next(ev for ev in sjhl_events if ev["location"] == "Whitecap Resources Centre")
+        assert wings_home["municipality"] == "Weyburn"
+        assert wings_home["category"] == "Sports"
+
+        # Check Pattern 2 (Regional multi-town routing)
+        hub_map = {ev["title"]: ev["municipality"] for ev in events_by_source["Explore SE Sask Hub"]}
+        assert hub_map == {
+            "Orpheum Classic Film Night": "Estevan",
+            "Carlyle Community Pancake Breakfast": "Carlyle",
+            "Macoun Heritage Supper": "Macoun",
+            "Oxbow Winter Curling Mixer": "Oxbow",
+            "Ocean Man Elders Tea": "Ocean Man First Nation",
+            "White Bear Lake Winter Gathering": "White Bear First Nations",
+        }, f"Unexpected hub routing: {hub_map}"
+
+        # Check Pattern 3 (Library + public-only municipal rec PDF preserving raw source_meta)
+        carlyle_pdf_events = events_by_source["Carlyle Branch PDF"]
+        assert len(carlyle_pdf_events) == 1
+        assert carlyle_pdf_events[0]["municipality"] == "Carlyle"
+        assert carlyle_pdf_events[0]["location"] == "Carlyle Public Library"
+        carlyle_raw = json.loads(carlyle_pdf_events[0]["raw_payload_json"])
+        assert carlyle_raw["source_meta"]["pdf_url"].endswith("Carlyle-Feb-2028-Calendar.pdf")
+        assert carlyle_raw["source_meta"]["pdf_backend"] in ("pypdf", "pdfplumber", "stdlib_flate")
+        assert "Family Storytime" in carlyle_raw["source_meta"]["raw_line"]
+
+        rec_pdf_events = events_by_source["Estevan Aquatic Rec PDF"]
+        assert len(rec_pdf_events) == 1 and rec_pdf_events[0]["title"] == "Family Swim"
+        assert rec_pdf_events[0]["location"] == "Access Communications Aquatic Centre"
+        assert rec_pdf_events[0]["municipality"] == "Estevan"
+
+        # Check Pattern 4 (ICS events normalized cleanly)
+        legion_ev = events_by_source["Legion Br 60 ICS"][0]
+        assert legion_ev["location"] == "Royal Canadian Legion Br. 60"
+        assert legion_ev["municipality"] == "Estevan"
+        church_ev = events_by_source["Church Community ICS"][0]
+        assert church_ev["location"] == "Bienfait Legion"
+        assert church_ev["municipality"] == "Bienfait"
+
+        # Re-run unchanged ICS feeds directly via cfg with only the 2 ICS feeds:
+        # legion.ics -> HTTP 304; church-no-etag.ics -> HTTP 200 identical SHA-256 -> both skipped!
+        cfg_cb = {
+            "sources": [
+                {
+                    "source_id": "legion-ics-feed",
+                    "name": "Legion Br 60 ICS",
+                    "municipality": "Estevan",
+                    "format": "ics_feed",
+                    "feed_url": f"{base_url}/legion.ics",
+                    "enabled": True,
+                },
+                {
+                    "source_id": "church-no-etag-ics",
+                    "name": "Church Community ICS",
+                    "municipality": "",
+                    "format": "ics_feed",
+                    "feed_url": f"{base_url}/church-no-etag.ics",
+                    "enabled": True,
+                },
+                {
+                    "source_id": "broken-ics-feed",
+                    "name": "Broken ICS Feed",
+                    "municipality": "Estevan",
+                    "format": "ics_feed",
+                    "feed_url": f"{base_url}/broken-feed.ics",
+                    "enabled": True,
+                },
+            ]
+        }
+        with open(cfg_cb_path, "w", encoding="utf-8") as fh:
+            json.dump(cfg_cb, fh)
+
+        for expected_failures in (1, 2, 3):
+            cb_buf = io.StringIO()
+            with redirect_stdout(cb_buf):
+                rc_err = run_collection(dry_run=True, sources_config=cfg_cb_path, cache_path=cache_file, health_path=health_file)
+            assert rc_err == 1
+            cb_out = json.loads(cb_buf.getvalue())
+            rep_map = {r["source_id"]: r for r in cb_out["sources"]}
+            assert rep_map["legion-ics-feed"]["status"] == "unchanged"
+            assert rep_map["church-no-etag-ics"]["status"] == "unchanged"
+            assert rep_map["broken-ics-feed"]["status"] == "error"
+            assert rep_map["broken-ics-feed"]["consecutive_failures"] == expected_failures
+            assert rep_map["broken-ics-feed"]["paused"] is (expected_failures == 3)
+
+        assert hits["broken"] == 3
+
+        # Run 4th time: broken-ics-feed MUST be paused by circuit breaker (zero HTTP hits!) and run exits cleanly (0)
+        cb_buf4 = io.StringIO()
+        with redirect_stdout(cb_buf4):
+            rc4 = run_collection(dry_run=True, sources_config=cfg_cb_path, cache_path=cache_file, health_path=health_file)
+        assert rc4 == 0, f"Expected exit 0 when broken source is paused cleanly, got {rc4}"
+        assert hits["broken"] == 3, "Paused source must not be fetched again"
+        cb_out4 = json.loads(cb_buf4.getvalue())
+        rep_map4 = {r["source_id"]: r for r in cb_out4["sources"]}
+        assert rep_map4["broken-ics-feed"]["status"] == "paused"
+        assert rep_map4["legion-ics-feed"]["status"] == "unchanged"
+
+        # Verify tracker persisted state on disk
+        tracker = SourceHealthTracker(state_path=health_file)
+        assert tracker.is_paused("broken-ics-feed") is True
+        assert tracker.is_paused("legion-ics-feed") is False
+
+        print(json.dumps({"sample_events": [bruins_home, carlyle_pdf_events[0], next(ev for ev in events_by_source["Explore SE Sask Hub"] if ev["title"] == "White Bear Lake Winter Gathering"), legion_ev]}))
+finally:
+    srv.shutdown()
+    srv.server_close()
+`;
+
+  const pyRes = await execFileAsync('python', ['-c', script], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const parsedOut = JSON.parse(pyRes.stdout.trim());
+  assert.equal(parsedOut.sample_events.length, 4);
+
+  // End-to-end ingest check across representative events from all 4 patterns
+  const ingestRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+    body: JSON.stringify({ events: parsedOut.sample_events }),
+  });
+  assert.equal(ingestRes.status, 200);
+  const ingestBody = await ingestRes.json();
+  assert.equal(ingestBody.created, 4);
+
+  const insertedWb = getEvent(ingestBody.results[2].id);
+  assert.equal(insertedWb.municipality, 'White Bear First Nations');
+  const insertedPdf = getEvent(ingestBody.results[1].id);
+  assert.equal(insertedPdf.municipality, 'Carlyle');
+  assert.ok(insertedPdf.raw_payload_json.includes('Carlyle-Feb-2028-Calendar.pdf'));
+});
+
+test('strict priority status detection prevents false-positive cancelled on cancellation policy boilerplate', async () => {
+  const { extractEventStatus } = await import('../services/ingestion.js');
+
+  const artsCouncilBoilerplate =
+    'Explore acrylic layering and palette knife textures in this beginner-friendly evening class. '
+    + 'Cancellation: If a class is cancelled due to insufficient registration, a full refund will be issued. '
+    + 'Please provide 48 hours notice prior to class for participant cancellations.';
+
+  // 1. Node-side extractEventStatus verification
+  assert.deepEqual(
+    extractEventStatus('Adult Acrylic Landscape Class', artsCouncilBoilerplate),
+    { event_status: 'scheduled', title: 'Adult Acrylic Landscape Class' },
+  );
+  assert.deepEqual(
+    extractEventStatus(
+      'Watercolour Workshop',
+      'Cancellation policy: No refunds within 48 hours of start time. If a workshop is cancelled due to weather, a credit towards a future session is provided.',
+    ),
+    { event_status: 'scheduled', title: 'Watercolour Workshop' },
+  );
+  assert.deepEqual(
+    extractEventStatus('[CANCELLED] Pottery Night', artsCouncilBoilerplate),
+    { event_status: 'cancelled', title: 'Pottery Night' },
+  );
+  assert.deepEqual(
+    extractEventStatus('Spring Workshop - Cancelled', artsCouncilBoilerplate),
+    { event_status: 'cancelled', title: 'Spring Workshop' },
+  );
+  assert.deepEqual(
+    extractEventStatus('Community Choir (Postponed)', ''),
+    { event_status: 'postponed', title: 'Community Choir' },
+  );
+  assert.deepEqual(
+    extractEventStatus('Pottery Studio Evening', '', 'https://schema.org/EventCancelled'),
+    { event_status: 'cancelled', title: 'Pottery Studio Evening' },
+  );
+  assert.deepEqual(
+    extractEventStatus(
+      'Civic Youth Night',
+      `${artsCouncilBoilerplate}\nPlease note: this event has been cancelled due to storm warnings.`,
+    ),
+    { event_status: 'cancelled', title: 'Civic Youth Night' },
+  );
+
+  // 2. Python filters + normalizer + JSON-LD / ICS parsers verification
+  const pyStatusScript = `
+from python_scraper.filters import extract_event_status
+from python_scraper.normalizer import normalize_event
+from python_scraper.parsers import parse_ics_events, parse_jsonld_events
+
+boilerplate = ${JSON.stringify(artsCouncilBoilerplate)}
+
+# Estevan Arts Council boilerplate stays scheduled
+assert extract_event_status("Adult Acrylic Landscape Class", boilerplate) == ("scheduled", "Adult Acrylic Landscape Class")
+norm_bp = normalize_event(
+    {
+        "title": "Adult Acrylic Landscape Class",
+        "description": boilerplate,
+        "start_time": "2028-04-12T18:30",
+        "location": "Estevan Arts Council",
+        "municipality": "Estevan",
+        "source_url": "https://estevanartscouncil.org/event/acrylic-1",
+    },
+    source_name="Estevan Arts Council Events",
+)
+assert norm_bp["event_status"] == "scheduled", f"False-positive status: {norm_bp['event_status']}"
+
+# Structured Schema.org EventCancelled & iCalendar STATUS:CANCELLED take top priority
+jsonld_html = '''
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Event",
+  "name": "Gallery Opening Reception",
+  "eventStatus": "https://schema.org/EventCancelled",
+  "startDate": "2028-04-15T19:00",
+  "location": {"@type": "Place", "name": "Estevan Art Gallery & Museum"}
+}
+</script>
+'''
+jsonld_items = parse_jsonld_events(jsonld_html, "https://example.org/events")
+assert len(jsonld_items) == 1 and jsonld_items[0]["event_status"] == "cancelled"
+assert normalize_event(jsonld_items[0], source_name="Arts Feed")["event_status"] == "cancelled"
+
+ics_text = "\\r\\n".join([
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:ics-cancelled-1",
+    "SUMMARY:Outdoor Concert",
+    "STATUS:CANCELLED",
+    "DTSTART:20280420T190000",
+    "LOCATION:Souris Valley Museum",
+    "END:VEVENT",
+    "END:VCALENDAR",
+])
+ics_items = parse_ics_events(ics_text, "https://example.org/events.ics")
+assert len(ics_items) == 1 and ics_items[0]["event_status"] == "cancelled"
+assert normalize_event(ics_items[0], source_name="ICS Feed")["event_status"] == "cancelled"
+
+# Title marker cases (prefix & suffix, even when structured_status defaults to EventScheduled)
+assert extract_event_status("[CANCELLED] Evening Sketch Club", boilerplate, "EventScheduled") == ("cancelled", "Evening Sketch Club")
+assert extract_event_status("CANCELLED: Youth Choir", "") == ("cancelled", "Youth Choir")
+assert extract_event_status("Printmaking Class - Cancelled", boilerplate) == ("cancelled", "Printmaking Class")
+assert extract_event_status("Sculpture Workshop (Postponed)", "") == ("postponed", "Sculpture Workshop")
+
+# Active-tense description notice triggers even alongside policy footer
+active_notice_desc = f"{boilerplate}\\nUpdate: Class is cancelled tonight due to power outage."
+assert extract_event_status("Sculpture Open Studio", active_notice_desc) == ("cancelled", "Sculpture Open Studio")
+
+print("status-priority-ok")
+`;
+
+  const { stdout } = await execFileAsync('python', ['-c', pyStatusScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  assert.match(stdout, /status-priority-ok/);
+
+  // 3. End-to-end POST /api/ingest check confirming boilerplate stays scheduled while structured/title cancelled persist cleanly
+  const statusIngestRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+    body: JSON.stringify({
+      events: [
+        {
+          title: 'Adult Acrylic Landscape Class',
+          description: artsCouncilBoilerplate,
+          start_time: '2028-04-12T18:30',
+          municipality: 'Estevan',
+          location: 'Estevan Arts Council',
+          source_name: 'Estevan Arts Council Events',
+          source_url: 'https://estevanartscouncil.org/event/acrylic-status-test',
+        },
+        {
+          title: '[CANCELLED] Oil Pastel Class',
+          description: artsCouncilBoilerplate,
+          start_time: '2028-04-13T18:30',
+          municipality: 'Estevan',
+          location: 'Estevan Arts Council',
+          source_name: 'Estevan Arts Council Events',
+          source_url: 'https://estevanartscouncil.org/event/pastel-status-test',
+        },
+      ],
+    }),
+  });
+  assert.equal(statusIngestRes.status, 200);
+  const statusIngestBody = await statusIngestRes.json();
+  assert.equal(statusIngestBody.created, 2);
+  assert.equal(getEvent(statusIngestBody.results[0].id).event_status, 'scheduled');
+  assert.equal(getEvent(statusIngestBody.results[1].id).event_status, 'cancelled');
+  assert.equal(getEvent(statusIngestBody.results[1].id).title, 'Oil Pastel Class');
+});
+
+test('import history schema migration, skipped_details_json capture, 200-entry cap, and GET /api/imports parsing', async () => {
+  const { createApp } = await import('../server.js');
+
+  // 1. Safe idempotent migration adds skipped_details_json to a pre-existing scrape_runs table without it
+  const legacyRunsDbPath = join(directory, 'legacy-runs.db');
+  const legacyRunsDb = new DatabaseSync(legacyRunsDbPath);
+  legacyRunsDb.exec(`
+    CREATE TABLE events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      category TEXT DEFAULT 'Community',
+      source_name TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending'
+    );
+    CREATE TABLE scrape_runs (
+      id INTEGER PRIMARY KEY,
+      source_name TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      added INTEGER DEFAULT 0,
+      updated INTEGER DEFAULT 0,
+      skipped INTEGER DEFAULT 0,
+      error TEXT
+    );
+    INSERT INTO scrape_runs (id, source_name, started_at, finished_at, added, updated, skipped)
+    VALUES (1, 'Legacy Feed', '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', 2, 0, 1);
+    PRAGMA user_version = 3;
+  `);
+  legacyRunsDb.close();
+
+  const migrateRunsScript = `
+    import { db, ensureImportHistorySchema } from './db.js';
+    const first = ensureImportHistorySchema(db);
+    const second = ensureImportHistorySchema(db);
+    const cols = new Set(db.prepare('PRAGMA table_info(scrape_runs)').all().map(c => c.name));
+    const row = db.prepare('SELECT id, source_name, skipped_details_json FROM scrape_runs WHERE id = 1').get();
+    console.log(JSON.stringify({ first, second, hasCol: cols.has('skipped_details_json'), row }));
+    db.close();
+  `;
+  const { stdout: migOut } = await execFileAsync(
+    process.execPath,
+    ['--input-type=module', '-e', migrateRunsScript],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: { ...process.env, DATABASE_PATH: legacyRunsDbPath },
+    },
+  );
+  const migSummary = JSON.parse(migOut);
+  assert.equal(migSummary.first, true);
+  assert.equal(migSummary.second, false);
+  assert.equal(migSummary.hasCol, true);
+  assert.equal(migSummary.row.source_name, 'Legacy Feed');
+  assert.equal(migSummary.row.skipped_details_json, null);
+
+  // 2. Post mixed batch via /api/ingest (new event, unchanged duplicate, past event, missing start_time, validation error)
+  // and verify skipped_details_json + GET /api/imports output using an isolated app instance
+  const isolatedServer = createApp({
+    adminPassword: 'imports-test-password',
+    sessionSecret: 'imports-test-session-secret',
+    ingestApiKey: INGEST_KEY,
+  }).listen(0, '127.0.0.1');
+  await new Promise(resolve => isolatedServer.once('listening', resolve));
+  const isoBase = `http://127.0.0.1:${isolatedServer.address().port}`;
+  try {
+    const loginRes = await fetch(`${isoBase}/api/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'imports-test-password' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const isoCookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+    const seedEvent = {
+      title: 'Estevan Civic Heritage Talk',
+      description: 'Public heritage presentation.',
+      start_time: '2028-06-14T19:00',
+      municipality: 'Estevan',
+      location: 'Souris Valley Museum',
+      source_name: 'Skipped Details Test Feed',
+      source_url: 'https://example.org/se-sk/heritage-talk',
+      external_uid: 'skipped-details-heritage-1',
+    };
+    const firstRes = await fetch(`${isoBase}/api/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+      body: JSON.stringify({ events: [seedEvent] }),
+    });
+    assert.equal(firstRes.status, 200);
+    assert.equal((await firstRes.json()).created, 1);
+
+    // Mixed batch with 4 skipped items
+    const mixedRes = await fetch(`${isoBase}/api/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+      body: JSON.stringify({
+        events: [
+          seedEvent,
+          {
+            title: 'Old 2020 Pancake Breakfast',
+            start_time: '2020-06-01T09:00',
+            municipality: 'Bienfait',
+            source_name: 'Skipped Details Test Feed',
+            source_url: 'https://example.org/se-sk/old-pancake',
+          },
+          {
+            title: 'Unscheduled Mystery Notice',
+            municipality: 'Macoun',
+            source_name: 'Skipped Details Test Feed',
+            source_url: 'https://example.org/se-sk/no-date',
+          },
+          {
+            title: 'Reversed Clock Workshop',
+            start_time: '2028-06-20T18:00',
+            end_time: '2028-06-20T16:00',
+            municipality: 'Estevan',
+            source_name: 'Skipped Details Test Feed',
+            source_url: 'https://example.org/se-sk/reversed-clock',
+          },
+        ],
+      }),
+    });
+    assert.equal(mixedRes.status, 200);
+    const mixedBody = await mixedRes.json();
+    assert.equal(mixedBody.unchanged, 1);
+    assert.equal(mixedBody.filtered, 2);
+    assert.equal(mixedBody.errors.length, 1);
+    assert.equal(mixedBody.skipped_details.length, 4);
+
+    // Verify GET /api/imports parses skipped_details from skipped_details_json
+    const importsRes = await fetch(`${isoBase}/api/imports`, {
+      headers: { Cookie: isoCookie },
+    });
+    assert.equal(importsRes.status, 200);
+    const importsData = await importsRes.json();
+    const targetRun = importsData.runs.find(
+      run => run.source_name === 'Skipped Details Test Feed' && Number(run.skipped) === 4,
+    );
+    assert.ok(targetRun, 'Expected Skipped Details Test Feed run in /api/imports');
+    assert.ok(typeof targetRun.skipped_details_json === 'string' && targetRun.skipped_details_json.length > 0);
+    assert.deepEqual(
+      targetRun.skipped_details.map(item => ({ title: item.title, reason: item.reason, source_url: item.source_url })),
+      [
+        {
+          title: 'Estevan Civic Heritage Talk',
+          reason: 'duplicate_unchanged',
+          source_url: 'https://example.org/se-sk/heritage-talk',
+        },
+        {
+          title: 'Old 2020 Pancake Breakfast',
+          reason: 'filtered_past',
+          source_url: 'https://example.org/se-sk/old-pancake',
+        },
+        {
+          title: 'Unscheduled Mystery Notice',
+          reason: 'missing_start_date',
+          source_url: 'https://example.org/se-sk/no-date',
+        },
+        {
+          title: 'Reversed Clock Workshop',
+          reason: 'validation_error',
+          source_url: 'https://example.org/se-sk/reversed-clock',
+        },
+      ],
+    );
+
+    // 3. Verify 200-entry cap keeps skipped_details_json lightweight on large skipped batches
+    const bulkPastEvents = Array.from({ length: 215 }, (_, idx) => ({
+      title: `Capped Past Item ${idx + 1}`,
+      start_time: '2020-01-15T10:00',
+      source_name: 'Cap Verification Feed',
+      source_url: `https://example.org/se-sk/past-${idx + 1}`,
+    }));
+    const cappedRes = await fetch(`${isoBase}/api/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+      body: JSON.stringify({ events: bulkPastEvents }),
+    });
+    assert.equal(cappedRes.status, 200);
+    const importsAfterCap = await (await fetch(`${isoBase}/api/imports`, {
+      headers: { Cookie: isoCookie },
+    })).json();
+    const cappedRun = importsAfterCap.runs.find(run => run.source_name === 'Cap Verification Feed');
+    assert.ok(cappedRun);
+    assert.equal(cappedRun.skipped, 215);
+    assert.equal(cappedRun.skipped_details.length, 200);
+    assert.equal(cappedRun.skipped_details[0].title, 'Capped Past Item 1');
+    assert.equal(cappedRun.skipped_details[199].title, 'Capped Past Item 200');
+  } finally {
+    await new Promise(resolve => isolatedServer.close(resolve));
+  }
+});
+
+test('universal 3-layer HTML extraction: calendar widgets, plain-text lists, noise filtering, and hybrid dedup merge', async () => {
+  const pyScript = `
+import http.server
+import json
+import threading
+from datetime import datetime
+
+from python_scraper.fetcher import PoliteFetcher
+from python_scraper.filters import is_noise_or_non_event, keep_event
+from python_scraper.normalizer import normalize_event
+from python_scraper.parsers import (
+    REGINA_TZ,
+    extract_layered_html_events,
+    parse_html_calendar_widgets,
+    parse_plaintext_events,
+)
+from python_scraper.sources import FeedSource
+
+ref_now = datetime(2026, 12, 2, 9, 0, tzinfo=REGINA_TZ)
+
+# 1. Noise filter checks
+assert is_noise_or_non_event("Advertise your event here")[0] is True
+assert is_noise_or_non_event("No upcoming events")[0] is True
+assert is_noise_or_non_event("Garbage & Recycling Pickup")[0] is True
+assert is_noise_or_non_event("Town Office Closed for Holiday")[0] is True
+assert is_noise_or_non_event("Property Tax Payment Deadline")[0] is True
+assert is_noise_or_non_event("Town Council Public Hearing")[0] is False
+assert is_noise_or_non_event("Community Cleanup Day")[0] is False
+
+# 2. Custom HTML calendar grid + list table fixture (Midale/Carlyle style) with nav/footer noise ignored
+widget_html = """
+<html><body>
+  <nav><ul><li>Dec 18: Nav Bar Quick Link</li><li>Advertise your event here</li></ul></nav>
+  <header class="site-header"><a href="/dec25">Dec 25: Site Header Promo</a></header>
+  <main>
+    <table class="calendar-month">
+      <caption>January 2028</caption>
+      <tr><th>Sun</th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th></tr>
+      <tr>
+        <td class="day"><span>9</span></td>
+        <td class="day"><span>10</span><a href="/events/council-jan">Town Council Meeting - 7:00 PM</a></td>
+        <td class="day"><span>11</span><a href="/events/trash">Garbage Collection</a></td>
+        <td class="day"><span>12</span><a href="/events/skating">Public Skating 6:00 PM - 8:00 PM at Carlyle Arena</a></td>
+      </tr>
+    </table>
+    <table class="upcoming-table">
+      <tr><td>2028-01-20</td><td>Midale Curling Bonspiel</td><td>5:00 PM</td><td>Midale Arena</td></tr>
+      <tr><td>2028-01-22</td><td>Office Closure - Stat Holiday</td><td>9:00 AM</td><td>Town Office</td></tr>
+    </table>
+  </main>
+  <footer><p>Dec 30: Footer Utility Tax Payment Deadline</p></footer>
+</body></html>
+"""
+widget_events = parse_html_calendar_widgets(widget_html, "https://carlyle.example/calendar", reference_now=ref_now)
+widget_titles = {ev["title"] for ev in widget_events}
+assert widget_titles == {"Town Council Meeting", "Public Skating", "Midale Curling Bonspiel"}, f"Unexpected widget titles: {widget_titles}"
+skating_ev = next(ev for ev in widget_events if ev["title"] == "Public Skating")
+assert skating_ev["start_time"] == "2028-01-12T18:00"
+assert skating_ev["end_time"] == "2028-01-12T20:00"
+assert skating_ev["location"] == "Carlyle Arena"
+assert skating_ev["municipality"] == "Carlyle"
+
+# 3. Plain-text upcoming-events block (Lampman/Benson style) with bounded weekly recurring + noise/stale suppression
+plaintext_html = """
+<html><body>
+  <nav class="main-menu"><a href="/home">Dec 15: Sidebar Navigation Item</a></nav>
+  <aside id="sidebar"><p>Dec 14: Sidebar Ad</p></aside>
+  <main>
+    <h1>Upcoming Events</h1>
+    <p>Dec 9: Council Meeting</p>
+    <p>December 16, 6:30 PM - Next Council Meeting</p>
+    <p>Wednesdays, 10:00 AM - Story Time at Lampman Library</p>
+    <p>Jan 14, 7:00 PM - Winter Community Supper at Benson Hall</p>
+    <p>Dec 10: Garbage &amp; Recycling Pickup</p>
+    <p>Dec 24: Town Office Closed</p>
+    <p>Dec 31: Property Tax Payment Deadline</p>
+    <p>Advertise your event here</p>
+    <p>No upcoming events</p>
+    <p>Nov 5: Old Harvest Dinner</p>
+    <p>Dec 12, 2020: Vintage Fair</p>
+  </main>
+  <footer><p>Dec 19: Footer Copyright Event</p></footer>
+</body></html>
+"""
+plain_events = parse_plaintext_events(plaintext_html, "https://lampman.example/events", reference_now=ref_now)
+plain_titles = [ev["title"] for ev in plain_events]
+assert "Council Meeting" in plain_titles
+assert "Next Council Meeting" in plain_titles
+assert "Winter Community Supper" in plain_titles
+for noisy in ("Garbage & Recycling Pickup", "Town Office Closed", "Property Tax Payment Deadline", "Old Harvest Dinner", "Vintage Fair", "Nav Bar Quick Link", "Sidebar Ad", "Footer Copyright Event"):
+    assert all(noisy.lower() not in t.lower() for t in plain_titles), f"Noise leaked through: {noisy}"
+
+council_Dec9 = next(ev for ev in plain_events if ev["title"] == "Council Meeting")
+assert council_Dec9["start_time"].startswith("2026-12-09T")
+council_Dec16 = next(ev for ev in plain_events if ev["title"] == "Next Council Meeting")
+assert council_Dec16["start_time"] == "2026-12-16T18:30"
+benson_Jan14 = next(ev for ev in plain_events if ev["title"] == "Winter Community Supper")
+assert benson_Jan14["start_time"] == "2027-01-14T19:00"
+assert benson_Jan14["municipality"] == "Benson"
+
+story_times = [ev for ev in plain_events if ev["title"] == "Story Time"]
+assert 1 <= len(story_times) <= 4, f"Expected 1..4 bounded weekly occurrences, got {len(story_times)}"
+assert all(ev["location"] == "Lampman Library" for ev in story_times)
+assert all(ev["municipality"] == "Lampman" for ev in story_times)
+assert all(datetime.strptime(ev["start_time"][:10], "%Y-%m-%d").weekday() == 2 for ev in story_times)
+assert all(ev["start_time"].endswith("T10:00") for ev in story_times)
+
+# 4. Hybrid page: JSON-LD event ALSO rendered in HTML/plain-text PLUS an extra HTML-only event
+hybrid_html = """
+<html><head>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Event",
+  "identifier": "carlyle-jsonld-market-2028",
+  "name": "Carlyle Winter Market",
+  "description": "Structured indoor market listing.",
+  "startDate": "2028-02-12T10:00:00-06:00",
+  "endDate": "2028-02-12T15:00:00-06:00",
+  "location": {"@type": "Place", "name": "Carlyle Memorial Hall", "address": {"addressLocality": "Carlyle", "addressRegion": "SK"}},
+  "url": "https://carlyle.example/events/winter-market"
+}
+</script>
+</head><body>
+  <main>
+    <div class="event-card"><h3>Carlyle Winter Market</h3><p>2028-02-12</p></div>
+    <p>Feb 12, 2028 - Carlyle Winter Market</p>
+    <p>2028-02-18, 7:00 PM - Extra Town Skating Night at Carlyle Arena</p>
+    <p>2028-02-19: Garbage Collection</p>
+  </main>
+</body></html>
+"""
+
+class HybridHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        del format, args
+    def do_GET(self):
+        if self.path == "/robots.txt":
+            body, ctype = b"User-agent: *\\nAllow: /\\n", "text/plain"
+        elif self.path == "/hybrid.html":
+            body, ctype = hybrid_html.encode("utf-8"), "text/html"
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), HybridHandler)
+port = srv.server_port
+thread = threading.Thread(target=srv.serve_forever, daemon=True)
+thread.start()
+try:
+    src = FeedSource(
+        name="Town of Carlyle Feed",
+        source_id="carlyle-hybrid-test",
+        municipality="Carlyle",
+        feed_url=f"http://127.0.0.1:{port}/hybrid.html",
+        feed_type="auto",
+        enabled=True,
+    )
+    collected = src.collect(PoliteFetcher(min_delay_seconds=0))
+    normalized = [normalize_event(ev, source_name=src.NAME, external_source_id=src.SOURCE_ID) for ev in collected]
+    kept = [ev for ev in normalized if keep_event(ev)[0]]
+    titles = [ev["title"] for ev in kept]
+    assert titles.count("Carlyle Winter Market") == 1, f"Structured JSON-LD event duplicated: {titles}"
+    assert titles.count("Extra Town Skating Night") == 1, f"Extra HTML/plain-text event missed: {titles}"
+    assert len(kept) == 2
+    market = next(ev for ev in kept if ev["title"] == "Carlyle Winter Market")
+    assert market["external_uid"] == "carlyle-jsonld-market-2028"
+    assert market["start_time"] == "2028-02-12T10:00"
+    skating = next(ev for ev in kept if ev["title"] == "Extra Town Skating Night")
+    assert skating["start_time"] == "2028-02-18T19:00"
+    assert skating["location"] == "Carlyle Arena"
+    assert skating["municipality"] == "Carlyle"
+    print(json.dumps({"events": kept}))
+finally:
+    srv.shutdown()
+    srv.server_close()
+`;
+
+  const pyRes = await execFileAsync('python', ['-c', pyScript], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  const parsed = JSON.parse(pyRes.stdout.trim());
+  assert.equal(parsed.events.length, 2);
+
+  // Verify end-to-end ingest stores layered events cleanly without duplicating
+  const ingestRes = await fetch(`${base}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+    body: JSON.stringify({ events: parsed.events }),
+  });
+  assert.equal(ingestRes.status, 200);
+  const ingestBody = await ingestRes.json();
+  assert.equal(ingestBody.created, 2);
+  assert.equal(ingestBody.errors.length, 0);
 });
 
 test('rate limit failures return the same JSON error shape', async () => {

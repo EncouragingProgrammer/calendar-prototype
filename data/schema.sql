@@ -23,13 +23,18 @@ CREATE TABLE IF NOT EXISTS events (
   attachments        TEXT,
   account_id         TEXT,
 
-  category           TEXT DEFAULT 'Other',
-  event_status       TEXT NOT NULL DEFAULT 'scheduled' CHECK (event_status IN ('scheduled','cancelled','postponed','rescheduled')),
-  rrule              TEXT,
-  timezone           TEXT NOT NULL DEFAULT 'America/Regina',
-  dedup_fingerprint  TEXT,
-  source_name        TEXT NOT NULL,          -- e.g. "Southeast SK Seed" or feed source
-  source_url         TEXT NOT NULL,          -- link back to the original post
+  category              TEXT DEFAULT 'Community',
+  event_status          TEXT NOT NULL DEFAULT 'scheduled' CHECK (event_status IN ('scheduled','cancelled','postponed','rescheduled')),
+  rrule                 TEXT,
+  timezone              TEXT NOT NULL DEFAULT 'America/Regina',
+  dedup_fingerprint     TEXT,
+  raw_payload_json      TEXT,
+  content_hash          TEXT,
+  classification_source TEXT,
+  classifier_version    TEXT,
+  category_locked       INTEGER NOT NULL DEFAULT 0,
+  source_name           TEXT NOT NULL,          -- e.g. "Southeast SK Seed" or feed source
+  source_url            TEXT NOT NULL,          -- link back to the original post
   external_source_id TEXT,
   external_uid       TEXT,
   license_type       TEXT CHECK (license_type IS NULL OR license_type IN ('first_party_submission','written_partner_agreement','open_municipal_feed')),

@@ -4,6 +4,8 @@ const editable = [
   'title', 'description', 'start_time', 'end_time', 'location', 'address',
   'municipality', 'province_code', 'attendance_mode', 'virtual_url',
   'category', 'event_status', 'rrule', 'timezone', 'dedup_fingerprint',
+  'raw_payload_json', 'content_hash', 'classification_source',
+  'classifier_version', 'category_locked',
   'contact_name', 'contact_phone', 'contact_email', 'photo_url',
   'external_source_id', 'external_uid', 'license_type',
 ];
@@ -56,9 +58,10 @@ export function createFilteredEvent(raw, source, reason) {
     title, description, start_time, end_time, location, address,
     municipality, province_code, attendance_mode, virtual_url,
     category, event_status, rrule, timezone, dedup_fingerprint,
+    raw_payload_json, content_hash, classification_source, classifier_version, category_locked,
     source_name, source_url, external_source_id, external_uid, license_type,
     status, filter_reason
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'filtered', ?)`).run(
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'filtered', ?)`).run(
     String(raw.title || '(untitled)').slice(0, 300),
     raw.description ? String(raw.description).slice(0, 10000) : null,
     String(raw.start_time || '1970-01-01T00:00').slice(0, 32),
@@ -69,11 +72,16 @@ export function createFilteredEvent(raw, source, reason) {
     (raw.province_code && /^[A-Za-z]{2}$/.test(String(raw.province_code)) ? String(raw.province_code).toUpperCase() : 'SK'),
     ['offline', 'online', 'mixed'].includes(raw.attendance_mode) ? raw.attendance_mode : 'offline',
     raw.virtual_url ? String(raw.virtual_url).slice(0, 2000) : null,
-    raw.category ? String(raw.category).slice(0, 64) : 'Other',
+    raw.category ? String(raw.category).slice(0, 64) : 'Community',
     ['scheduled', 'cancelled', 'postponed', 'rescheduled'].includes(raw.event_status) ? raw.event_status : 'scheduled',
     raw.rrule ? String(raw.rrule).slice(0, 500) : null,
     raw.timezone ? String(raw.timezone).slice(0, 64) : 'America/Regina',
     raw.dedup_fingerprint ? String(raw.dedup_fingerprint).slice(0, 128) : null,
+    typeof raw.raw_payload_json === 'string' ? raw.raw_payload_json.slice(0, 50000) : null,
+    raw.content_hash ? String(raw.content_hash).slice(0, 128) : null,
+    raw.classification_source ? String(raw.classification_source).slice(0, 64) : null,
+    raw.classifier_version ? String(raw.classifier_version).slice(0, 64) : null,
+    Number(raw.category_locked) ? 1 : 0,
     source.name,
     source.url,
     raw.external_source_id ? String(raw.external_source_id).slice(0, 300) : null,
@@ -90,9 +98,75 @@ export function updateEvent(id, event) {
   return db.prepare(`UPDATE events SET ${assignments} WHERE id = ?`).run(...params).changes;
 }
 
+export function upsertIngestedEvent(id, event, source) {
+  const existing = getEvent(id);
+  if (!existing) return 0;
+  const locked = Number(existing.category_locked) === 1;
+  return db.prepare(`UPDATE events SET
+    title = ?, description = ?, start_time = ?, end_time = ?,
+    location = ?, address = ?, municipality = ?, province_code = ?,
+    attendance_mode = ?, virtual_url = ?, photo_url = ?, contact_name = ?,
+    category = ?, classification_source = ?, classifier_version = ?,
+    event_status = ?, rrule = ?, timezone = ?, dedup_fingerprint = ?,
+    raw_payload_json = COALESCE(?, raw_payload_json),
+    content_hash = ?,
+    source_name = ?, source_url = ?,
+    external_source_id = COALESCE(?, external_source_id),
+    external_uid = COALESCE(?, external_uid),
+    license_type = COALESCE(?, license_type)
+    WHERE id = ?`).run(
+    event.title,
+    event.description ?? null,
+    event.start_time,
+    event.end_time ?? null,
+    event.location ?? null,
+    event.address ?? null,
+    event.municipality ?? null,
+    event.province_code ?? 'SK',
+    event.attendance_mode ?? 'offline',
+    event.virtual_url ?? null,
+    event.photo_url ?? existing.photo_url ?? null,
+    event.contact_name ?? existing.contact_name ?? null,
+    locked ? existing.category : event.category,
+    locked ? existing.classification_source : (event.classification_source ?? null),
+    locked ? existing.classifier_version : (event.classifier_version ?? null),
+    event.event_status ?? 'scheduled',
+    event.rrule ?? null,
+    event.timezone ?? 'America/Regina',
+    event.dedup_fingerprint ?? null,
+    event.raw_payload_json ?? null,
+    event.content_hash ?? null,
+    source.name,
+    source.url,
+    event.external_source_id ?? null,
+    event.external_uid ?? null,
+    event.license_type ?? null,
+    id,
+  ).changes;
+}
+
+export function updateRawCapture(id, { raw_payload_json, content_hash }) {
+  return db.prepare(`UPDATE events SET
+    raw_payload_json = COALESCE(NULLIF(raw_payload_json, ''), ?),
+    content_hash = COALESCE(NULLIF(content_hash, ''), ?)
+    WHERE id = ?`).run(raw_payload_json ?? null, content_hash ?? null, id).changes;
+}
+
 export function reviewEvent(id, status, notes, reviewedAt) {
   return db.prepare('UPDATE events SET status = ?, review_notes = ?, reviewed_at = ? WHERE id = ?')
     .run(status, notes, reviewedAt, id).changes;
+}
+
+export function findByContentHash(contentHash, excludeId = null) {
+  if (!contentHash) return [];
+  if (excludeId != null) {
+    return db.prepare(`SELECT * FROM events
+      WHERE content_hash = ? AND status IN ('approved', 'pending') AND id != ?
+      ORDER BY id`).all(contentHash, excludeId);
+  }
+  return db.prepare(`SELECT * FROM events
+    WHERE content_hash = ? AND status IN ('approved', 'pending')
+    ORDER BY id`).all(contentHash);
 }
 
 export function findByDedupFingerprint(fingerprint, excludeId = null) {
@@ -156,6 +230,11 @@ export function proposeSourceUpdate(sourceName, sourceId, proposed, checkedAt) {
     .run(proposed, checkedAt, sourceName, sourceId);
 }
 
+export function syncSourceSnapshot(sourceName, sourceId, snapshot, checkedAt) {
+  db.prepare('UPDATE source_events SET snapshot = ?, proposed = ?, checked_at = ? WHERE source_name = ? AND source_id = ?')
+    .run(snapshot, null, checkedAt, sourceName, sourceId);
+}
+
 export function createSourceEvent(sourceName, sourceId, eventId, snapshot, proposed, checkedAt) {
   db.prepare(`INSERT INTO source_events (source_name, source_id, event_id, snapshot, proposed, checked_at)
     VALUES (?, ?, ?, ?, ?, ?)`).run(sourceName, sourceId, eventId, snapshot, proposed, checkedAt);
@@ -179,7 +258,7 @@ export function startScrapeRun(sourceName, startedAt) {
   return db.prepare('INSERT INTO scrape_runs (source_name, started_at) VALUES (?, ?)').run(sourceName, startedAt).lastInsertRowid;
 }
 
-export function finishScrapeRun(id, finishedAt, counts, error) {
-  db.prepare('UPDATE scrape_runs SET finished_at = ?, added = ?, updated = ?, skipped = ?, error = ? WHERE id = ?')
-    .run(finishedAt, counts.added, counts.updated, counts.skipped, error, id);
+export function finishScrapeRun(id, finishedAt, counts, error, skippedDetailsJson = null) {
+  db.prepare('UPDATE scrape_runs SET finished_at = ?, added = ?, updated = ?, skipped = ?, error = ?, skipped_details_json = ? WHERE id = ?')
+    .run(finishedAt, counts.added, counts.updated, counts.skipped, error, skippedDetailsJson, id);
 }

@@ -17,6 +17,7 @@ from python_scraper.filters import keep_event
 from python_scraper.normalizer import normalize_event
 from python_scraper.parsers import parse_ics_events, parse_jsonld_events
 from python_scraper.sources import inspect_feed_sources
+from python_scraper.sources.ics_feed import SourceHealthTracker
 
 
 class _LocalFixtureSource:
@@ -61,6 +62,9 @@ def run_collection(
     sources_config=None,
     fixture_dir=None,
     json_output=False,
+    health_path=None,
+    health_tracker=None,
+    max_consecutive_failures=3,
 ):
     """Collect, normalize, filter-check, and optionally push events to POST /api/ingest."""
     config_info = {"config_path": None, "enabled": [], "disabled_count": 0}
@@ -114,6 +118,11 @@ def run_collection(
         return 0
 
     fetcher = PoliteFetcher(cache_path=cache_path)
+    resolved_health_path = health_path if health_path is not None else os.environ.get("SCRAPER_HEALTH_PATH")
+    tracker = health_tracker or SourceHealthTracker(
+        state_path=resolved_health_path,
+        max_consecutive_failures=max_consecutive_failures,
+    )
     all_normalized = []
     source_reports = []
     source_failures = 0
@@ -121,6 +130,7 @@ def run_collection(
     local_filtered = 0
 
     for source in sources_to_run:
+        source_id = getattr(source, "SOURCE_ID", "") or source.NAME
         report = {
             "source_id": getattr(source, "SOURCE_ID", ""),
             "name": source.NAME,
@@ -132,25 +142,59 @@ def run_collection(
             "filtered": 0,
             "notice": None,
         }
+        if tracker.is_paused(source_id):
+            state = tracker.get_status(source_id)
+            report["status"] = "paused"
+            report["consecutive_failures"] = state["consecutive_failures"]
+            report["paused"] = True
+            report["notice"] = (
+                f"Source paused after {state['consecutive_failures']} consecutive errors: "
+                f"{state['last_error'] or 'repeated errors'}"
+            )
+            source_reports.append(report)
+            print(f"[PAUSED] Source '{source.NAME}': {report['notice']}", file=sys.stderr)
+            continue
+
         try:
             raw_events = source.collect(fetcher)
         except BlockedDomainError as exc:
             source_failures += 1
+            state = tracker.record_failure(source_id, str(exc))
             report["status"] = "blocked"
+            report["consecutive_failures"] = state["consecutive_failures"]
+            report["paused"] = state["paused"]
             report["notice"] = str(exc)
             source_reports.append(report)
             print(f"[BLOCKED] Source '{source.NAME}': {exc}", file=sys.stderr)
             continue
         except Exception as exc:
             source_failures += 1
+            state = tracker.record_failure(source_id, str(exc))
             report["status"] = "error"
-            report["notice"] = str(exc)
+            report["consecutive_failures"] = state["consecutive_failures"]
+            report["paused"] = state["paused"]
+            report["notice"] = (
+                f"{exc} (circuit breaker paused after {state['consecutive_failures']} consecutive errors)"
+                if state["paused"]
+                else str(exc)
+            )
             source_reports.append(report)
             print(f"[ERROR] Source '{source.NAME}' failed: {exc}", file=sys.stderr)
             continue
 
+        fetch_meta = getattr(source, "last_fetch_meta", None) or {}
+        skipped_unchanged = bool(getattr(source, "last_skipped_unchanged", False))
+        tracker.record_success(
+            source_id,
+            body_sha256=fetch_meta.get("body_sha256"),
+            unchanged=skipped_unchanged,
+        )
+
         report["fetched"] = len(raw_events)
-        if not raw_events:
+        if skipped_unchanged:
+            report["status"] = "unchanged"
+            report["notice"] = "Feed unchanged; skipped re-parsing."
+        elif not raw_events:
             report["status"] = "empty"
 
         for raw in raw_events:
@@ -249,6 +293,7 @@ def run_collection(
                     "unchanged": unchanged,
                     "duplicates": duplicates,
                     "filtered": filtered,
+                    "skipped_details": list(summary.get("skipped_details", []))[:200],
                     "errors": errors,
                     "sources": source_reports,
                     "message": message,
@@ -295,6 +340,11 @@ def main(argv=None):
         default=None,
         help="Test-only local fixture directory (strictly for isolated automated tests).",
     )
+    parser.add_argument(
+        "--health-path",
+        default=None,
+        help="Optional JSON file persisting per-source consecutive error circuit-breaker state.",
+    )
     args = parser.parse_args(argv)
     return run_collection(
         dry_run=args.dry_run,
@@ -304,6 +354,7 @@ def main(argv=None):
         sources_config=args.sources_config,
         fixture_dir=args.fixture_dir,
         json_output=args.json,
+        health_path=args.health_path,
     )
 
 

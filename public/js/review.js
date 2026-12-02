@@ -5,6 +5,8 @@ const controls = document.getElementById('admin-controls');
 const dialog = document.getElementById('edit-dialog');
 const editForm = document.getElementById('edit-form');
 const runCollectorBtn = document.getElementById('run-collector-btn');
+const runCollectorLabelEl = runCollectorBtn?.querySelector('.collector-btn-label');
+const reclassifyBtn = document.getElementById('reclassify-unlocked-btn');
 const adminSearchInput = document.getElementById('admin-search');
 const adminTownSelect = document.getElementById('admin-town');
 const selectAllCheckbox = document.getElementById('select-all-events');
@@ -17,12 +19,28 @@ const undoActionBtn = document.getElementById('undo-action-btn');
 const undoDismissBtn = document.getElementById('undo-dismiss-btn');
 const collectorSourcesEl = document.getElementById('collector-sources');
 
+const INTERNAL_METADATA_FIELDS = new Set([
+  'raw_payload_json',
+  'content_hash',
+  'classification_source',
+  'classifier_version',
+  'category_locked',
+  'updated_at',
+  'dedup_fingerprint',
+]);
+
+const DESCRIPTION_PREVIEW_LIMIT = 320;
+
 let filter = 'pending';
 let events = [];
 let visibleEvents = [];
 const selectedIds = new Set();
+const expandedDescriptionIds = new Set();
+const expandedSkippedRunIds = new Set();
 let pendingUndoItems = null;
 let collectorRunning = false;
+let collectorPollTimer = null;
+let waitingForExternalRun = false;
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
@@ -34,7 +52,11 @@ async function api(path, method = 'GET', data) {
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    throw Object.assign(new Error(result.error || `Request failed (${response.status})`), {
+      status: response.status,
+    });
+  }
   return result;
 }
 
@@ -109,15 +131,52 @@ function syncBulkControls() {
   }
 }
 
+function buildDescriptionPreview(rawText) {
+  const full = String(rawText || '').trim();
+  if (full.length <= DESCRIPTION_PREVIEW_LIMIT) {
+    return { isLong: false, full, preview: full };
+  }
+  const slice = full.slice(0, DESCRIPTION_PREVIEW_LIMIT);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cutoff = lastSpace >= DESCRIPTION_PREVIEW_LIMIT - 40 ? lastSpace : DESCRIPTION_PREVIEW_LIMIT;
+  return {
+    isLong: true,
+    full,
+    preview: `${full.slice(0, cutoff).trimEnd()}…`,
+  };
+}
+
+function renderDescription(event) {
+  if (!event.description) return '';
+  const info = buildDescriptionPreview(event.description);
+  if (!info.isLong) {
+    return `<div class="review-card-description-block"><p class="review-card-description">${esc(info.full)}</p></div>`;
+  }
+  const expanded = expandedDescriptionIds.has(event.id);
+  const bodyText = expanded ? info.full : info.preview;
+  const toggleLabel = expanded ? 'Show less' : 'Show full description';
+  return `<div class="review-card-description-block">
+    <p id="review-desc-${event.id}" class="review-card-description">${esc(bodyText)}</p>
+    <button type="button" class="review-desc-toggle" data-toggle-desc="${event.id}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="review-desc-${event.id}">${toggleLabel}</button>
+  </div>`;
+}
+
 function renderProvenance(event) {
   const isCommunity = event.source_name === 'User Form' || event.license_type === 'first_party_submission';
   const badgeClass = isCommunity ? 'provenance-community' : 'provenance-collector';
   const label = isCommunity ? 'Community Form' : `Python Collector · ${event.source_name}`;
+  const isLocked = Number(event.category_locked) === 1;
+  const classBadge = isLocked
+    ? '<span class="provenance-badge provenance-locked">Locked (manual_override)</span>'
+    : event.classification_source
+      ? `<span class="provenance-badge provenance-rule">Rule: ${esc(event.classification_source)}</span>`
+      : '';
   const sourceLink = /^https?:\/\//i.test(event.source_url || '')
-    ? `<a href="${esc(event.source_url)}" target="_blank" rel="noopener noreferrer">Original listing</a>`
+    ? `<a class="review-source-link" href="${esc(event.source_url)}" target="_blank" rel="noopener noreferrer">Original listing</a>`
     : '';
   return `<div class="review-card-badges">
     <span class="provenance-badge ${badgeClass}">${esc(label)}</span>
+    ${classBadge}
     ${sourceLink}
   </div>`;
 }
@@ -136,20 +195,20 @@ function renderQueue() {
     const checkedAttr = selectedIds.has(event.id) ? ' checked' : '';
 
     return `
-    <article class="card">
+    <article class="card review-card">
       <div class="review-card-header">
         <input type="checkbox" id="select-event-${event.id}" class="event-select-checkbox" data-id="${event.id}" aria-label="Select ${esc(event.title)}"${checkedAttr} />
-        <div>
+        <div class="review-card-heading">
           <h3>${esc(event.title)}</h3>
           <p class="review-card-datetime">${esc(formattedDateTime)}</p>
-          ${metaParts.length ? `<p class="meta">${esc(metaParts.join(' · '))}</p>` : ''}
+          ${metaParts.length ? `<p class="meta review-card-meta">${esc(metaParts.join(' · '))}</p>` : ''}
         </div>
       </div>
       ${renderProvenance(event)}
-      ${event.description ? `<p>${esc(event.description)}</p>` : ''}
+      ${renderDescription(event)}
       ${filter === 'pending' && dupMatches.length ? `<div class="card-dup-warning" role="note"><strong>Possible duplicate:</strong> Matches ${dupMatches.map(d => `${esc(d.title)} (${esc(window.CalendarDates.formatDateTimeRange(d.start_time))}, ${esc(d.status)})`).join('; ')}</div>` : ''}
       ${event.filter_reason ? `<div class="card-filter-reason"><strong>Filter reason:</strong> ${esc(event.filter_reason)}</div>` : ''}
-      ${event.review_notes ? `<p>Review notes — ${esc(event.review_notes)}</p>` : ''}
+      ${event.review_notes ? `<p class="review-card-notes">Review notes — ${esc(event.review_notes)}</p>` : ''}
       <div class="review-card-actions">
         <button type="button" data-action="edit" data-id="${event.id}">Edit</button>
         ${filter === 'filtered' ? `<button type="button" data-action="pending" data-id="${event.id}">Rescue to Pending</button>` : ''}
@@ -172,16 +231,115 @@ async function load() {
   await Promise.all([loadCounts(), loadImports()]);
 }
 
+const SKIP_REASON_LABELS = {
+  duplicate_unchanged: 'Unchanged duplicate',
+  duplicate_cross_source: 'Cross-source duplicate',
+  missing_start_date: 'Missing / invalid date',
+  missing_title: 'Missing title',
+  missing_source_url: 'Missing source URL',
+  filtered_past: 'Past event',
+  filtered_blocked_word: 'Blocked keyword',
+  validation_error: 'Validation error',
+  filtered: 'Filtered',
+};
+
+function formatSkipReason(reason) {
+  const key = String(reason || '').trim().toLowerCase();
+  if (SKIP_REASON_LABELS[key]) return SKIP_REASON_LABELS[key];
+  if (!key) return 'Skipped';
+  const spaced = key.replaceAll('_', ' ');
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function skipReasonToneClass(reason) {
+  const key = String(reason || '').trim().toLowerCase();
+  if (key.startsWith('duplicate')) return 'skip-reason-duplicate';
+  if (key.startsWith('validation') || key.startsWith('missing')) return 'skip-reason-invalid';
+  return 'skip-reason-filtered';
+}
+
+function renderScrapeRuns(runs) {
+  const runsEl = document.getElementById('scrape-runs');
+  if (!runsEl) return;
+  if (!Array.isArray(runs) || runs.length === 0) {
+    runsEl.innerHTML = '<p class="meta">No imports have run yet.</p>';
+    return;
+  }
+
+  runsEl.innerHTML = runs.map(run => {
+    const skippedCount = Number(run.skipped || 0);
+    const details = Array.isArray(run.skipped_details) ? run.skipped_details : [];
+    const hasDetails = skippedCount > 0 && details.length > 0;
+    const isExpanded = hasDetails && expandedSkippedRunIds.has(run.id);
+    const summaryText = `${run.source_name} — ${run.started_at}: ${run.added} added, ${run.updated} updates, ${skippedCount} skipped${run.error ? '. Error: ' + run.error : ''}`;
+
+    const toggleHtml = hasDetails
+      ? `<button type="button" class="scrape-skipped-toggle" data-toggle-skipped="${run.id}" aria-expanded="${isExpanded ? 'true' : 'false'}" aria-controls="skipped-panel-${run.id}">${isExpanded ? `Hide skipped (${skippedCount})` : `Show skipped (${skippedCount})`}</button>`
+      : '';
+
+    const rowsHtml = hasDetails
+      ? details.map(item => {
+        const reasonText = formatSkipReason(item.reason);
+        const toneClass = skipReasonToneClass(item.reason);
+        const sourceHtml = /^https?:\/\//i.test(item.source_url || '')
+          ? `<a class="review-source-link" href="${esc(item.source_url)}" target="_blank" rel="noopener noreferrer">Source</a>`
+          : '<span class="meta">—</span>';
+        return `<tr>
+          <td>${esc(item.title || '(untitled)')}</td>
+          <td><span class="skip-reason-badge ${toneClass}">${esc(reasonText)}</span></td>
+          <td>${sourceHtml}</td>
+        </tr>`;
+      }).join('')
+      : '';
+
+    const truncationNote = hasDetails && skippedCount > details.length
+      ? `<p class="meta scrape-skipped-note">Showing first ${details.length} of ${skippedCount} skipped entries for this run.</p>`
+      : '';
+
+    const panelHtml = hasDetails
+      ? `<div id="skipped-panel-${run.id}" class="scrape-skipped-panel"${isExpanded ? '' : ' hidden'}>
+          <table class="scrape-skipped-table">
+            <thead><tr><th>Event</th><th>Reason</th><th>Link</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          ${truncationNote}
+        </div>`
+      : '';
+
+    return `<div class="scrape-run-item">
+      <div class="scrape-run-header">
+        <p class="scrape-run-summary">${esc(summaryText)}</p>
+        ${toggleHtml}
+      </div>
+      ${panelHtml}
+    </div>`;
+  }).join('');
+}
+
 async function loadImports() {
   const { changes, runs } = await api('/api/imports');
   const container = document.getElementById('imports');
   container.replaceChildren();
   for (const change of changes) {
+    let proposed;
+    try {
+      proposed = JSON.parse(change.proposed);
+    } catch {
+      continue;
+    }
+    if (!proposed || typeof proposed !== 'object' || Array.isArray(proposed)) continue;
+    const current = await api('/api/events/' + change.event_id);
+    const categoryLocked = Number(current.category_locked) === 1;
+    const diffKeys = Object.keys(proposed).filter(key =>
+      !INTERNAL_METADATA_FIELDS.has(key)
+      && !(categoryLocked && key === 'category')
+      && (current[key] ?? null) !== (proposed[key] ?? null),
+    );
+    if (diffKeys.length === 0) continue;
+
     const card = document.createElement('article');
     card.className = 'card';
-    const proposed = JSON.parse(change.proposed);
-    const current = await api('/api/events/' + change.event_id);
-    card.innerHTML = `<h3>Source update — ${esc(change.title)}</h3><p>Review these values before replacing the listing details.</p><table><thead><tr><th>Field</th><th>Current</th><th>Source proposes</th></tr></thead><tbody>${Object.keys(proposed).filter(key => (current[key] ?? null) !== proposed[key]).map(key => `<tr><th>${esc(key.replaceAll('_', ' '))}</th><td>${esc(current[key])}</td><td>${esc(proposed[key])}</td></tr>`).join('')}</tbody></table>`;
+    card.innerHTML = `<h3>Source update — ${esc(change.title)}</h3><p>Review these values before replacing the listing details.</p><table><thead><tr><th>Field</th><th>Current</th><th>Source proposes</th></tr></thead><tbody>${diffKeys.map(key => `<tr><th>${esc(key.replaceAll('_', ' '))}</th><td>${esc(current[key])}</td><td>${esc(proposed[key])}</td></tr>`).join('')}</tbody></table>`;
     for (const accept of [true, false]) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -194,7 +352,88 @@ async function loadImports() {
     }
     container.append(card);
   }
-  document.getElementById('scrape-runs').textContent = runs.map(run => `${run.source_name} — ${run.started_at}: ${run.added} added, ${run.updated} updates, ${run.skipped} skipped${run.error ? '. Error: ' + run.error : ''}`).join('\n') || 'No imports have run yet.';
+  renderScrapeRuns(runs);
+}
+
+function setCollectorRunningUI(isRunning, statusMessage = null) {
+  collectorRunning = Boolean(isRunning);
+  if (runCollectorBtn) {
+    runCollectorBtn.disabled = collectorRunning;
+    runCollectorBtn.classList.toggle('is-running', collectorRunning);
+    runCollectorBtn.setAttribute('aria-busy', String(collectorRunning));
+    const nextLabel = collectorRunning ? 'Running collector...' : 'Run Collector Now';
+    if (runCollectorLabelEl) {
+      runCollectorLabelEl.textContent = nextLabel;
+    } else {
+      runCollectorBtn.textContent = nextLabel;
+    }
+  }
+  if (statusMessage !== null) {
+    statusEl.textContent = statusMessage;
+  }
+}
+
+function stopCollectorPolling() {
+  if (collectorPollTimer !== null) {
+    clearTimeout(collectorPollTimer);
+    collectorPollTimer = null;
+  }
+  waitingForExternalRun = false;
+}
+
+function scheduleCollectorPoll() {
+  if (collectorPollTimer !== null) {
+    clearTimeout(collectorPollTimer);
+  }
+  collectorPollTimer = setTimeout(() => {
+    collectorPollTimer = null;
+    void pollCollectorStatus();
+  }, 800);
+}
+
+async function pollCollectorStatus() {
+  try {
+    const status = await api('/api/admin/scrape/status');
+    if (status?.running) {
+      waitingForExternalRun = true;
+      setCollectorRunningUI(true, 'Collector run in progress...');
+      scheduleCollectorPoll();
+      return;
+    }
+    const wasWaiting = waitingForExternalRun;
+    stopCollectorPolling();
+    setCollectorRunningUI(false);
+    if (wasWaiting) {
+      const doneMsg = status?.lastResult?.message || status?.lastError || 'Collector run completed.';
+      statusEl.textContent = doneMsg;
+      renderCollectorSources(status?.lastResult?.sources);
+      if (!controls.hidden && !dialog.open) {
+        await load();
+      } else if (!controls.hidden) {
+        await Promise.all([loadCounts(), loadImports()]);
+      }
+    }
+  } catch {
+    if (waitingForExternalRun && !controls.hidden) {
+      scheduleCollectorPoll();
+    }
+  }
+}
+
+async function syncCollectorStatus() {
+  try {
+    const status = await api('/api/admin/scrape/status');
+    if (status?.running) {
+      waitingForExternalRun = true;
+      setCollectorRunningUI(true, 'Collector run in progress...');
+      scheduleCollectorPoll();
+    } else {
+      stopCollectorPolling();
+      setCollectorRunningUI(false);
+    }
+  } catch {
+    // Ignore transient status probe failures during session refresh.
+  }
 }
 
 async function refreshSession() {
@@ -203,10 +442,12 @@ async function refreshSession() {
   controls.hidden = !authenticated;
   queue.replaceChildren();
   if (authenticated) {
-    await load();
+    await Promise.all([load(), syncCollectorStatus()]);
   } else {
     selectedIds.clear();
     hideUndoToast();
+    stopCollectorPolling();
+    setCollectorRunningUI(false);
     if (collectorSourcesEl) {
       collectorSourcesEl.hidden = true;
       collectorSourcesEl.replaceChildren();
@@ -234,15 +475,13 @@ function renderCollectorSources(sources) {
 
 async function runCollector() {
   if (collectorRunning) return;
-  collectorRunning = true;
-  if (runCollectorBtn) {
-    runCollectorBtn.disabled = true;
-    runCollectorBtn.textContent = 'Running collector...';
-  }
-  statusEl.textContent = 'Running feed collector...';
+  stopCollectorPolling();
+  setCollectorRunningUI(true, 'Running feed collector...');
+  let attachedToActiveRun = false;
   try {
     const result = await api('/api/admin/scrape', 'POST', {});
-    statusEl.textContent = result.message || 'Collector run completed.';
+    stopCollectorPolling();
+    setCollectorRunningUI(false, result.message || 'Collector run completed.');
     renderCollectorSources(result.sources);
     if (!controls.hidden && !dialog.open) {
       await load();
@@ -250,12 +489,18 @@ async function runCollector() {
       await Promise.all([loadCounts(), loadImports()]);
     }
   } catch (error) {
-    statusEl.textContent = error.message;
+    if (error?.status === 409) {
+      attachedToActiveRun = true;
+      waitingForExternalRun = true;
+      setCollectorRunningUI(true, 'Collector run in progress...');
+      scheduleCollectorPoll();
+      return;
+    }
+    stopCollectorPolling();
+    setCollectorRunningUI(false, error.message);
   } finally {
-    collectorRunning = false;
-    if (runCollectorBtn) {
-      runCollectorBtn.disabled = false;
-      runCollectorBtn.textContent = 'Run Collector Now';
+    if (!attachedToActiveRun && !waitingForExternalRun) {
+      setCollectorRunningUI(false);
     }
   }
 }
@@ -267,7 +512,9 @@ loginForm.addEventListener('submit', event => {
     loginForm.reset();
     statusEl.textContent = 'Signed in. Starting feed sync...';
     await refreshSession();
-    void runCollector();
+    if (!collectorRunning) {
+      void runCollector();
+    }
   });
 });
 
@@ -329,6 +576,23 @@ undoActionBtn?.addEventListener('click', () => perform(async () => {
 undoDismissBtn?.addEventListener('click', hideUndoToast);
 
 queue.addEventListener('click', event => perform(async () => {
+  const toggleBtn = event.target.closest('button[data-toggle-desc]');
+  if (toggleBtn) {
+    const toggleId = Number(toggleBtn.dataset.toggleDesc);
+    const matched = events.find(item => item.id === toggleId);
+    if (!matched) return;
+    const isExpanded = expandedDescriptionIds.has(toggleId);
+    if (isExpanded) expandedDescriptionIds.delete(toggleId);
+    else expandedDescriptionIds.add(toggleId);
+    const nextExpanded = !isExpanded;
+    const info = buildDescriptionPreview(matched.description);
+    const descEl = document.getElementById(`review-desc-${toggleId}`);
+    if (descEl) descEl.textContent = nextExpanded ? info.full : info.preview;
+    toggleBtn.setAttribute('aria-expanded', String(nextExpanded));
+    toggleBtn.textContent = nextExpanded ? 'Show less' : 'Show full description';
+    return;
+  }
+
   const button = event.target.closest('button[data-action]');
   if (!button) return;
   const selected = events.find(item => item.id === Number(button.dataset.id));
@@ -377,10 +641,40 @@ document.getElementById('cancel-edit').addEventListener('click', () => dialog.cl
 if (runCollectorBtn) {
   runCollectorBtn.addEventListener('click', () => runCollector());
 }
+if (reclassifyBtn) {
+  reclassifyBtn.addEventListener('click', () => perform(async () => {
+    reclassifyBtn.disabled = true;
+    reclassifyBtn.textContent = 'Re-classifying...';
+    try {
+      const result = await api('/api/admin/reclassify', 'POST', {});
+      statusEl.textContent = result.message || `Re-classified ${result.updated} unlocked event(s).`;
+      await load();
+    } finally {
+      reclassifyBtn.disabled = false;
+      reclassifyBtn.textContent = 'Re-classify Unlocked';
+    }
+  }));
+}
 document.getElementById('archive-past-btn').addEventListener('click', () => perform(async () => {
   const result = await api('/api/events/archive-past', 'POST', {});
   statusEl.textContent = `${result.archived} events archived.`;
   await load();
 }));
+
+document.getElementById('scrape-runs')?.addEventListener('click', event => {
+  const toggleBtn = event.target.closest('button[data-toggle-skipped]');
+  if (!toggleBtn) return;
+  const runId = Number(toggleBtn.dataset.toggleSkipped);
+  const panel = document.getElementById(`skipped-panel-${runId}`);
+  if (!panel) return;
+  const nextExpanded = panel.hidden;
+  panel.hidden = !nextExpanded;
+  if (nextExpanded) expandedSkippedRunIds.add(runId);
+  else expandedSkippedRunIds.delete(runId);
+  toggleBtn.setAttribute('aria-expanded', String(nextExpanded));
+  const match = toggleBtn.textContent.match(/\((\d+)\)/);
+  const countSuffix = match ? ` (${match[1]})` : '';
+  toggleBtn.textContent = `${nextExpanded ? 'Hide skipped' : 'Show skipped'}${countSuffix}`;
+});
 
 perform(refreshSession);

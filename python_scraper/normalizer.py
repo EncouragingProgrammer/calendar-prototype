@@ -2,27 +2,40 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 import re
 
-from python_scraper.filters import classify_category, extract_event_status
-from python_scraper.parsers import (
+from python_scraper.filters import classify_event_hybrid, extract_event_status
+from python_scraper.parsers import normalize_province_code
+from python_scraper.venues import (
     KNOWN_MUNICIPALITIES,
-    extract_municipality,
-    normalize_province_code,
+    normalize_venue_and_municipality,
+    resolve_municipality,
 )
 
 REGINA_TZ = timezone(timedelta(hours=-6), name="America/Regina")
 
 _STATUS_PREFIX_RE = re.compile(
-    r"^\s*(?:\[(?:cancelled|canceled|postponed|rescheduled)\]|"
+    r"^\s*(?:[\[\(]\s*(?:cancelled|canceled|postponed|rescheduled)\s*[\]\)]|"
     r"(?:cancelled|canceled|postponed|rescheduled)\s*[:\-–—])\s*",
+    re.IGNORECASE,
+)
+_STATUS_SUFFIX_RE = re.compile(
+    r"\s*(?:[\[\(]\s*(?:cancelled|canceled|postponed|rescheduled)\s*[\]\)]|"
+    r"[:\-–—]\s*(?:cancelled|canceled|postponed|rescheduled))\s*$",
     re.IGNORECASE,
 )
 
 
-def normalize_municipality(municipality=None, location=None, address=None):
+def normalize_municipality(municipality=None, location=None, address=None, title=None, description=None):
     """Resolve canonical Southeast Saskatchewan municipality name when present."""
-    return extract_municipality(municipality, location, address)
+    return resolve_municipality(
+        municipality=municipality,
+        location=location,
+        address=address,
+        title=title,
+        description=description,
+    )
 
 
 def normalize_local_datetime(value):
@@ -49,6 +62,7 @@ def normalize_local_datetime(value):
 def canonical_token(value):
     """Canonicalize text identically to services/validation.js canonicalToken()."""
     cleaned = _STATUS_PREFIX_RE.sub("", str(value or ""))
+    cleaned = _STATUS_SUFFIX_RE.sub("", cleaned)
     return re.sub(r"[^a-z0-9]+", " ", cleaned.lower()).strip()
 
 
@@ -61,45 +75,75 @@ def compute_dedup_fingerprint(title, municipality=None, location=None, start_tim
     return hashlib.sha256(payload).hexdigest()
 
 
+def compute_content_hash(title, start_time="", municipality=None, location=None):
+    """Return SHA-256 content_hash matching services/validation.js computeContentHash()."""
+    canon_title = canonical_token(title)
+    start_minute = str(start_time or "").strip()[:16]
+    canon_place = canonical_token(municipality or location or "")
+    payload = f"{canon_title}|{start_minute}|{canon_place}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def serialize_raw_payload(raw, source_name=None, external_source_id=None):
+    """Serialize original scraped fields to JSON so classification/parsing can re-run offline."""
+    fields = (
+        "title", "description", "start_time", "end_time", "location", "address",
+        "municipality", "category", "categories", "source_name", "source_url",
+        "external_source_id", "external_uid", "event_status", "rrule",
+        "photo_url", "contact_name", "virtual_url", "attendance_mode", "source_meta",
+    )
+    snapshot = {}
+    for field in fields:
+        if field in raw and raw.get(field) is not None:
+            snapshot[field] = raw.get(field)
+    if source_name and "source_name" not in snapshot:
+        snapshot["source_name"] = source_name
+    if external_source_id and "external_source_id" not in snapshot:
+        snapshot["external_source_id"] = external_source_id
+    return json.dumps(snapshot, ensure_ascii=False)[:50000]
+
+
 def normalize_event(raw, source_name, external_source_id=None, license_type="open_municipal_feed"):
     """Normalize a parsed raw event dict for POST /api/ingest."""
-    extracted_status, cleaned_title = extract_event_status(
-        raw.get("title"), raw.get("description")
-    )
-    explicit_status = (raw.get("event_status") or "").strip().lower()
-    event_status = (
-        explicit_status
-        if explicit_status in {"scheduled", "cancelled", "postponed", "rescheduled"}
-        else extracted_status
+    event_status, cleaned_title = extract_event_status(
+        raw.get("title"),
+        raw.get("description"),
+        structured_status=raw.get("event_status") or raw.get("eventStatus"),
     )
 
     start_time = normalize_local_datetime(raw.get("start_time"))
     end_time = normalize_local_datetime(raw.get("end_time")) if raw.get("end_time") else None
-    municipality = normalize_municipality(
-        raw.get("municipality"), raw.get("location"), raw.get("address")
+    address = (raw.get("address") or "").strip() or None
+    location, municipality = normalize_venue_and_municipality(
+        location=raw.get("location"),
+        municipality=raw.get("municipality"),
+        address=address,
+        title=cleaned_title or raw.get("title"),
+        description=raw.get("description"),
     )
     virtual_url = (raw.get("virtual_url") or "").strip() or None
     attendance_mode = (raw.get("attendance_mode") or "").strip().lower()
     if attendance_mode not in {"offline", "online", "mixed"}:
-        attendance_mode = "online" if virtual_url and not raw.get("address") else "offline"
+        attendance_mode = "online" if virtual_url and not address else "offline"
 
     province_code = normalize_province_code(raw.get("province_code"), default="SK")
-    location = (raw.get("location") or "").strip() or None
-    address = (raw.get("address") or "").strip() or None
     photo_url = (raw.get("photo_url") or "").strip() or None
     if photo_url and not photo_url.startswith(("http://", "https://")):
         photo_url = None
     contact_name = (raw.get("contact_name") or "").strip() or None
     effective_license = raw.get("license_type") or license_type
-    category = classify_category({
+    category, classification_source, classifier_version = classify_event_hybrid({
         **raw,
         "title": cleaned_title,
+        "location": location,
+        "municipality": municipality,
         "source_name": source_name,
         "license_type": effective_license,
     })
 
+    resolved_title = cleaned_title or raw.get("title")
     normalized = {
-        "title": cleaned_title or raw.get("title"),
+        "title": resolved_title,
         "description": (raw.get("description") or "").strip() or None,
         "start_time": start_time,
         "end_time": end_time,
@@ -112,6 +156,9 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
         "photo_url": photo_url,
         "contact_name": contact_name,
         "category": category,
+        "classification_source": classification_source,
+        "classifier_version": classifier_version,
+        "category_locked": 0,
         "event_status": event_status,
         "rrule": (raw.get("rrule") or "").strip() or None,
         "timezone": (raw.get("timezone") or "America/Regina").strip(),
@@ -120,8 +167,15 @@ def normalize_event(raw, source_name, external_source_id=None, license_type="ope
         "external_source_id": raw.get("external_source_id") or external_source_id,
         "external_uid": raw.get("external_uid"),
         "license_type": effective_license,
+        "raw_payload_json": serialize_raw_payload(raw, source_name, external_source_id),
+        "content_hash": compute_content_hash(
+            resolved_title or "",
+            start_time,
+            municipality,
+            location,
+        ),
         "dedup_fingerprint": compute_dedup_fingerprint(
-            cleaned_title or raw.get("title") or "",
+            resolved_title or "",
             municipality,
             location,
             start_time,

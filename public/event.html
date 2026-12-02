@@ -16,17 +16,25 @@
       <p class="header-subtitle">Southeast Saskatchewan</p>
     </div>
     <nav aria-label="Primary">
-      <a href="/">Calendar</a>
+      <a id="nav-calendar-link" href="/">Calendar</a>
       <a href="/submit.html">Submit event</a>
       <a id="nav-admin-link" href="/review.html" hidden>Admin Queue</a>
     </nav>
   </header>
 
   <main id="main-content" tabindex="-1">
-    <div class="event-detail-nav">
-      <a class="btn-secondary" href="/?view=agenda">Agenda View</a>
-      <a class="btn-secondary" href="/?view=month">Month View</a>
-    </div>
+    <nav class="event-detail-nav" aria-label="Event navigation">
+      <a id="back-to-calendar-link" class="btn-secondary event-back-btn" href="/">
+        <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 3.5 5.5 8 10 12.5" />
+        </svg>
+        <span id="back-to-calendar-label">Back to Calendar</span>
+      </a>
+      <div class="event-adj-nav" role="group" aria-label="Adjacent events">
+        <a id="prev-event-link" class="btn-secondary event-adj-btn" href="#" hidden>Previous event</a>
+        <a id="next-event-link" class="btn-secondary event-adj-btn" href="#" hidden>Next event</a>
+      </div>
+    </nav>
 
     <article id="event" class="card" aria-live="polite">Loading...</article>
   </main>

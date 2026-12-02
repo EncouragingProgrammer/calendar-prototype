@@ -1,6 +1,7 @@
 """HTTP client for posting normalized event batches to POST /api/ingest."""
 
 import json
+import os
 import urllib.error
 import urllib.request
 
@@ -18,14 +19,17 @@ class IngestClient:
         if not self.api_key:
             raise ValueError("INGEST_API_KEY is required when posting to /api/ingest")
         body = json.dumps({"events": list(events)}).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "X-Ingest-Key": self.api_key,
+        }
+        if os.environ.get("COLLECTOR_MANAGED_RUN") == "1":
+            headers["X-Collector-Managed-Run"] = "1"
         request = urllib.request.Request(
             self.api_url,
             data=body,
             method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "X-Ingest-Key": self.api_key,
-            },
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:

@@ -43,7 +43,11 @@
           <button type="button" data-filter="archived">Cold Storage <span class="tab-count" data-count-for="archived">0</span></button>
         </div>
         <div class="admin-toolbar-actions">
-          <button type="button" id="run-collector-btn">Run Collector Now</button>
+          <button type="button" id="run-collector-btn" class="collector-run-btn">
+            <span class="collector-matrix-bg" aria-hidden="true"></span>
+            <span class="collector-btn-label">Run Collector Now</span>
+          </button>
+          <button type="button" id="reclassify-unlocked-btn">Re-classify Unlocked</button>
           <button type="button" id="archive-past-btn">Archive Past Events</button>
           <a id="download-backup-btn" class="btn-secondary" href="/api/admin/backup" download>Download DB Backup</a>
           <button id="logout" type="button">Sign out</button>
@@ -65,6 +69,8 @@
             <option value="Bienfait">Bienfait</option>
             <option value="Macoun">Macoun</option>
             <option value="Ocean Man First Nation">Ocean Man First Nation</option>
+            <option value="Pheasant Rump Nakota First Nation">Pheasant Rump Nakota First Nation</option>
+            <option value="White Bear First Nations">White Bear First Nations</option>
             <option value="Lampman">Lampman</option>
             <option value="Midale">Midale</option>
             <option value="Torquay">Torquay</option>
@@ -94,7 +100,7 @@
       <div id="queue"></div>
       <h2>Source changes</h2>
       <div id="imports"></div>
-      <details><summary>Import history</summary><pre id="scrape-runs"></pre></details>
+      <details id="import-history-details"><summary>Import history</summary><div id="scrape-runs" class="scrape-runs-list"></div></details>
     </div>
 
     <dialog id="edit-dialog">
@@ -117,7 +123,6 @@
             <option value="Arts">Arts</option>
             <option value="Family">Family</option>
             <option value="Sports">Sports</option>
-            <option value="Other">Other</option>
           </select>
         </label>
         <label>Venue / Location
@@ -132,6 +137,8 @@
             <option value="Bienfait">Bienfait</option>
             <option value="Macoun">Macoun</option>
             <option value="Ocean Man First Nation">Ocean Man First Nation</option>
+            <option value="Pheasant Rump Nakota First Nation">Pheasant Rump Nakota First Nation</option>
+            <option value="White Bear First Nations">White Bear First Nations</option>
             <option value="Lampman">Lampman</option>
             <option value="Midale">Midale</option>
             <option value="Torquay">Torquay</option>

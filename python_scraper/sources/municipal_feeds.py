@@ -6,6 +6,7 @@ from pathlib import Path
 
 from python_scraper.parsers import (
     discover_html_feeds,
+    extract_layered_html_events,
     parse_ics_events,
     parse_jsonld_events,
     parse_tribe_json_events,
@@ -18,6 +19,8 @@ REGIONAL_MUNICIPALITIES = (
     "Bienfait",
     "Macoun",
     "Ocean Man First Nation",
+    "Pheasant Rump Nakota First Nation",
+    "White Bear First Nations",
     "Lampman",
     "Midale",
     "Torquay",
@@ -71,9 +74,9 @@ class FeedSource:
             except json.JSONDecodeError:
                 pass
 
-        events = parse_jsonld_events(body, default_source_url=self.FEED_URL)
+        layer1_events = parse_jsonld_events(body, default_source_url=self.FEED_URL)
         discovered_feeds = discover_html_feeds(body, self.FEED_URL)
-        seen_uids = {ev.get("external_uid") for ev in events if ev.get("external_uid")}
+        seen_uids = {ev.get("external_uid") for ev in layer1_events if ev.get("external_uid")}
         for feed_url in discovered_feeds[:2]:
             feed_body = fetcher.fetch_text(feed_url)
             if "BEGIN:VCALENDAR" in feed_body:
@@ -83,11 +86,16 @@ class FeedSource:
                         continue
                     if uid:
                         seen_uids.add(uid)
-                    events.append(ev)
-        return events
+                    layer1_events.append(ev)
+        return extract_layered_html_events(
+            body,
+            self.FEED_URL,
+            layer1_events=layer1_events,
+            default_municipality=self.MUNICIPALITY,
+        )
 
     def collect(self, fetcher):
-        """Fetch an authorized feed politely and extract events across ics/jsonld/tribe_json/auto."""
+        """Fetch an authorized feed politely and extract events across ics/jsonld/tribe_json/html/auto."""
         if not self.ENABLED or not self.FEED_URL:
             return []
         body = fetcher.fetch_text(self.FEED_URL)
@@ -95,8 +103,12 @@ class FeedSource:
 
         if mode == "ics":
             events = parse_ics_events(body, default_source_url=self.FEED_URL)
-        elif mode == "jsonld":
-            events = parse_jsonld_events(body, default_source_url=self.FEED_URL)
+        elif mode in {"jsonld", "html"}:
+            events = extract_layered_html_events(
+                body,
+                self.FEED_URL,
+                default_municipality=self.MUNICIPALITY,
+            )
         elif mode == "tribe_json":
             if "BEGIN:VCALENDAR" in body:
                 events = parse_ics_events(body, default_source_url=self.FEED_URL)
@@ -118,6 +130,8 @@ DEFAULT_REGIONAL_SLOTS = (
     {"source_id": "bienfait-prairie-town", "name": "Town of Bienfait Events", "municipality": "Bienfait"},
     {"source_id": "macoun-prairie-town", "name": "Village of Macoun Events", "municipality": "Macoun"},
     {"source_id": "ocean-man-first-nation", "name": "Ocean Man First Nation Community Events", "municipality": "Ocean Man First Nation"},
+    {"source_id": "pheasant-rump-nakota-fn", "name": "Pheasant Rump Nakota First Nation Events", "municipality": "Pheasant Rump Nakota First Nation"},
+    {"source_id": "white-bear-first-nations", "name": "White Bear First Nations Community Events", "municipality": "White Bear First Nations"},
     {"source_id": "lampman-prairie-town", "name": "Town of Lampman Events", "municipality": "Lampman"},
     {"source_id": "midale-prairie-town", "name": "Town of Midale Events", "municipality": "Midale"},
     {"source_id": "torquay-prairie-town", "name": "Village of Torquay Events", "municipality": "Torquay"},
@@ -127,7 +141,123 @@ DEFAULT_REGIONAL_SLOTS = (
     {"source_id": "carnduff-prairie-town", "name": "Town of Carnduff Events", "municipality": "Carnduff"},
     {"source_id": "stoughton-prairie-town", "name": "Town of Stoughton Events", "municipality": "Stoughton"},
     {"source_id": "carlyle-prairie-town", "name": "Town of Carlyle Events", "municipality": "Carlyle"},
+    {"source_id": "estevan-pool-rinks-activenet", "name": "Estevan Pool & Rinks", "municipality": "Estevan"},
+    {"source_id": "estevan-leisure-aquatics", "name": "Access Communications Aquatic Centre & Estevan Leisure Centre", "municipality": "Estevan"},
+    {"source_id": "weyburn-leisure-aquatics", "name": "Weyburn Leisure Centre & Credit Union Spark Centre", "municipality": "Weyburn"},
+    {"source_id": "estevan-public-library", "name": "Estevan Public Library", "municipality": "Estevan"},
+    {"source_id": "estevan-regional-community", "name": "Estevan/Regional Legions & Community", "municipality": "Estevan"},
+    {"source_id": "se-sk-faith-community", "name": "Southeast SK Faith & Interfaith Public Events", "municipality": "Estevan"},
 )
+
+
+def _instantiate_source(entry, fmt, feed_url):
+    normalized_fmt = (fmt or "auto").strip().lower()
+    if normalized_fmt == "estevan_ca":
+        from python_scraper.sources.estevan_ca import EstevanMunicipalSource
+
+        return EstevanMunicipalSource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", "Estevan"),
+            feed_url=feed_url,
+            routes=entry.get("routes"),
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    if normalized_fmt == "schedule_api":
+        from python_scraper.sources.schedule_api import ScheduleApiSource
+
+        return ScheduleApiSource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", ""),
+            feed_url=feed_url,
+            api_url=entry.get("api_url"),
+            provider=entry.get("provider", "auto"),
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    if normalized_fmt == "regional_hub":
+        from python_scraper.sources.regional_hubs import RegionalHubSource
+
+        return RegionalHubSource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", ""),
+            feed_url=feed_url,
+            extra_feed_urls=entry.get("extra_feed_urls"),
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    if normalized_fmt == "pdf_schedule":
+        from python_scraper.sources.pdf_schedule import PdfScheduleSource
+
+        return PdfScheduleSource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", ""),
+            feed_url=feed_url,
+            default_venue=entry.get("default_venue"),
+            public_only=bool(entry.get("public_only", False)),
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    if normalized_fmt == "ics_feed":
+        from python_scraper.sources.ics_feed import IcsFeedSource
+
+        return IcsFeedSource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", ""),
+            feed_url=feed_url,
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    if normalized_fmt == "activenet":
+        from python_scraper.sources.estevan_activenet import EstevanActiveNetSource
+
+        return EstevanActiveNetSource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", "Estevan"),
+            feed_url=feed_url,
+            api_url=entry.get("api_url"),
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    if normalized_fmt == "library_pdf":
+        from python_scraper.sources.estevan_library import EstevanLibrarySource
+
+        return EstevanLibrarySource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", "Estevan"),
+            feed_url=feed_url,
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    if normalized_fmt == "community_regional":
+        from python_scraper.sources.estevan_community import EstevanCommunitySource
+
+        return EstevanCommunitySource(
+            name=entry["name"],
+            source_id=entry["source_id"],
+            municipality=entry.get("municipality", "Estevan"),
+            feed_url=feed_url,
+            extra_feed_urls=entry.get("extra_feed_urls"),
+            license_type=entry.get("license_type", "open_municipal_feed"),
+            enabled=True,
+        )
+    return FeedSource(
+        name=entry["name"],
+        source_id=entry["source_id"],
+        municipality=entry.get("municipality", ""),
+        feed_url=feed_url,
+        license_type=entry.get("license_type", "open_municipal_feed"),
+        feed_type=fmt,
+        format=fmt,
+        enabled=True,
+    )
 
 
 def inspect_feed_sources(config_path=None):
@@ -159,18 +289,7 @@ def inspect_feed_sources(config_path=None):
             disabled_count += 1
             continue
         fmt = entry.get("format") or entry.get("feed_type") or "auto"
-        sources.append(
-            FeedSource(
-                name=entry["name"],
-                source_id=entry["source_id"],
-                municipality=entry.get("municipality", ""),
-                feed_url=feed_url,
-                license_type=entry.get("license_type", "open_municipal_feed"),
-                feed_type=fmt,
-                format=fmt,
-                enabled=True,
-            )
-        )
+        sources.append(_instantiate_source(entry, fmt, feed_url))
     return {
         "config_path": str(path),
         "enabled": sources,

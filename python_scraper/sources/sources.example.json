@@ -15,10 +15,17 @@
       "name": "City of Estevan Events",
       "municipality": "Estevan",
       "license_type": "open_municipal_feed",
-      "format": "auto",
-      "feed_url": "https://estevan.ca/events/",
+      "format": "estevan_ca",
+      "feed_url": "https://estevan.ca",
+      "routes": [
+        "/events/",
+        "/news-room/",
+        "/ice-schedule/",
+        "/aquatic-schedule/",
+        "/fitness-schedule/"
+      ],
       "enabled": false,
-      "notes": "HTML page currently has no exposed .ics or Schema.org JSON-LD feed."
+      "notes": "Pattern 1 City of Estevan multi-route collector (events, news-room, ice/aquatic/fitness drop-in schedules)."
     },
     {
       "source_id": "rm-estevan",
@@ -48,7 +55,7 @@
       "format": "auto",
       "feed_url": "https://tourismestevan.ca/events/",
       "enabled": false,
-      "notes": "HTML page currently exposes no machine-readable .ics or Schema.org Event JSON-LD feed."
+      "notes": "Runs universal 3-layer HTML extraction (JSON-LD/.ics, HTML widgets/cards, and plain-text upcoming lines)."
     },
     {
       "source_id": "weyburn-tourism",
@@ -193,12 +200,120 @@
     {
       "source_id": "southeast-regional-library",
       "name": "Southeast Regional Library Events",
+      "municipality": "",
+      "license_type": "open_municipal_feed",
+      "format": "pdf_schedule",
+      "feed_url": "https://www.southeastlibrary.ca/events",
+      "enabled": false,
+      "notes": "Pattern 3 monthly PDF schedule extractor for Southeast Regional Library branch calendars."
+    },
+    {
+      "source_id": "estevan-public-library",
+      "name": "Estevan Public Library",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "library_pdf",
+      "feed_url": "https://southeastlibrary.ca/branch/327",
+      "enabled": false,
+      "notes": "Estevan Public Library monthly Program Calendar PDF & HTML fallback collector; discoverestevan.com remains policy-blocked."
+    },
+    {
+      "source_id": "estevan-pool-rinks-activenet",
+      "name": "Estevan Pool & Rinks",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "activenet",
+      "feed_url": "https://anc.ca.apm.activecommunities.com/estevan/calendars?defaultCalendarId=1&displayType=0&locationId=9",
+      "enabled": false,
+      "notes": "City of Estevan ActiveNet collector for Access Communications Aquatic Centre, Estevan Leisure Centre, Affinity Place, and Power Dodge Arena (public drop-in sessions only)."
+    },
+    {
+      "source_id": "estevan-regional-community",
+      "name": "Estevan/Regional Legions & Community",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "community_regional",
+      "feed_url": "https://tourismestevan.ca/events/",
+      "extra_feed_urls": [
+        "https://bienfait.prairie.town/events.ics",
+        "https://macoun.prairie.town/events.ics",
+        "https://benson.prairie.town/events.ics",
+        "https://lampman.prairie.town/events.ics",
+        "https://midale.prairie.town/events.ics"
+      ],
+      "enabled": false,
+      "notes": "Collector for Estevan/Bienfait Legions, local churches, museums, and surrounding villages via permitted public feeds; estevan.gwevents.ca and discoverestevan.com remain strictly blocked by DENIED_DOMAINS."
+    },
+    {
+      "source_id": "estevan-leisure-aquatics",
+      "name": "Access Communications Aquatic Centre & Estevan Leisure Centre",
       "municipality": "Estevan",
       "license_type": "open_municipal_feed",
       "format": "auto",
-      "feed_url": "https://www.southeastlibrary.ca/events",
+      "feed_url": "https://estevan.ca/recreation/",
       "enabled": false,
-      "notes": "HTML page currently publishes branch PDFs without machine-readable .ics or JSON-LD Event blocks."
+      "notes": "Authorized City of Estevan aquatics/leisure schedule template; enable once structured feed is verified."
+    },
+    {
+      "source_id": "weyburn-leisure-aquatics",
+      "name": "Weyburn Leisure Centre & Credit Union Spark Centre",
+      "municipality": "Weyburn",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://weyburn.ca/recreation/",
+      "enabled": false,
+      "notes": "Authorized City of Weyburn leisure & aquatics schedule template."
+    },
+    {
+      "source_id": "pheasant-rump-nakota-fn",
+      "name": "Pheasant Rump Nakota First Nation Events",
+      "municipality": "Pheasant Rump Nakota First Nation",
+      "license_type": "written_partner_agreement",
+      "format": "auto",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Regional First Nation slot near Kisbey/Arcola; add authorized .ics/JSON-LD feed URL when partner agreement is active."
+    },
+    {
+      "source_id": "white-bear-first-nations",
+      "name": "White Bear First Nations Community Events",
+      "municipality": "White Bear First Nations",
+      "license_type": "written_partner_agreement",
+      "format": "auto",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Regional First Nation slot near Carlyle/White Bear Lake; add authorized .ics/JSON-LD feed URL when partner agreement is active."
+    },
+    {
+      "source_id": "se-sk-faith-community",
+      "name": "Southeast SK Faith & Interfaith Public Events",
+      "municipality": "Estevan",
+      "license_type": "written_partner_agreement",
+      "format": "ics_feed",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Pattern 4 plug-and-play inbound .ics slot for local Legions, churches across denominations, Islamic centre/masjid, and community groups."
+    },
+    {
+      "source_id": "estevan-bruins-sjhl",
+      "name": "Estevan Bruins / SJHL Schedule API",
+      "municipality": "Estevan",
+      "license_type": "written_partner_agreement",
+      "format": "schedule_api",
+      "provider": "hockeytech",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Pattern 1 reusable SJHL/HockeyTech JSON schedule slot; routes Affinity Place home games to Estevan Sports."
+    },
+    {
+      "source_id": "explore-se-sask-hub",
+      "name": "Explore SE Sask & South East District Hub",
+      "municipality": "",
+      "license_type": "open_municipal_feed",
+      "format": "regional_hub",
+      "feed_url": "https://tourismestevan.ca/events/",
+      "enabled": false,
+      "notes": "Pattern 2 multi-town regional hub template routing events via python_scraper/venues.py to Estevan, Carlyle, Macoun, and First Nations."
     }
   ]
 }

@@ -1,5 +1,6 @@
 """Polite HTTP client honoring robots.txt, rate limits, conditional caching, and domain denylist."""
 
+import hashlib
 import json
 from pathlib import Path
 import time
@@ -99,8 +100,8 @@ class PoliteFetcher:
         if not parser.can_fetch(self.user_agent, parsed.geturl()):
             raise BlockedDomainError(f"robots.txt disallows fetching {parsed.geturl()}")
 
-    def fetch_text(self, url, encoding="utf-8"):
-        """Fetch URL text respectfully; returns cached body on HTTP 304."""
+    def fetch_text_with_meta(self, url, encoding="utf-8"):
+        """Fetch URL text with ETag/Last-Modified & SHA-256 change detection."""
         parsed = assert_allowed_url(url)
         self._check_robots(parsed)
         host = parsed.hostname.lower()
@@ -118,16 +119,41 @@ class PoliteFetcher:
             try:
                 with self._open(req) as response:
                     text = response.read().decode(encoding, errors="replace")
+                    body_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    prev_sha256 = cached.get("body_sha256")
+                    hash_unchanged = prev_sha256 is not None and prev_sha256 == body_sha256
+                    etag = response.headers.get("ETag")
+                    last_modified = response.headers.get("Last-Modified")
                     self._cache[url] = {
-                        "etag": response.headers.get("ETag"),
-                        "last_modified": response.headers.get("Last-Modified"),
+                        "etag": etag,
+                        "last_modified": last_modified,
+                        "body_sha256": body_sha256,
                         "body": text,
                     }
                     self._save_cache()
-                    return text
+                    return text, {
+                        "changed": not hash_unchanged,
+                        "not_modified": False,
+                        "hash_unchanged": hash_unchanged,
+                        "body_sha256": body_sha256,
+                        "etag": etag,
+                        "last_modified": last_modified,
+                        "status": getattr(response, "status", 200),
+                    }
             except urllib.error.HTTPError as exc:
                 if exc.code == 304 and "body" in cached:
-                    return cached["body"]
+                    body_sha256 = cached.get("body_sha256") or hashlib.sha256(
+                        cached["body"].encode("utf-8")
+                    ).hexdigest()
+                    return cached["body"], {
+                        "changed": False,
+                        "not_modified": True,
+                        "hash_unchanged": True,
+                        "body_sha256": body_sha256,
+                        "etag": cached.get("etag"),
+                        "last_modified": cached.get("last_modified"),
+                        "status": 304,
+                    }
                 if exc.code in {429, 503} and attempt == 0:
                     retry_after = exc.headers.get("Retry-After") if exc.headers else None
                     delay = min(float(retry_after), 10.0) if retry_after and retry_after.isdigit() else self.min_delay_seconds
@@ -135,3 +161,70 @@ class PoliteFetcher:
                     continue
                 raise
         raise RuntimeError(f"Failed to fetch {url}")
+
+    def fetch_text(self, url, encoding="utf-8"):
+        """Fetch URL text respectfully; returns cached body on HTTP 304."""
+        text, _ = self.fetch_text_with_meta(url, encoding=encoding)
+        return text
+
+    def fetch_bytes(self, url):
+        """Fetch raw binary response bytes (e.g. PDF calendars) while honoring robots and rate limits."""
+        parsed = assert_allowed_url(url)
+        self._check_robots(parsed)
+        host = parsed.hostname.lower()
+        cached = self._cache.get(url, {})
+
+        for attempt in range(2):
+            headers = {"User-Agent": self.user_agent}
+            if cached.get("etag"):
+                headers["If-None-Match"] = cached["etag"]
+            if cached.get("last_modified"):
+                headers["If-Modified-Since"] = cached["last_modified"]
+
+            req = urllib.request.Request(url, headers=headers)
+            self._throttle(host)
+            try:
+                with self._open(req) as response:
+                    return response.read()
+            except urllib.error.HTTPError as exc:
+                if exc.code in {429, 503} and attempt == 0:
+                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                    delay = min(float(retry_after), 10.0) if retry_after and retry_after.isdigit() else self.min_delay_seconds
+                    time.sleep(delay)
+                    continue
+                raise
+        raise RuntimeError(f"Failed to fetch bytes from {url}")
+
+    def post_json(self, url, payload, headers=None, encoding="utf-8"):
+        """POST JSON payload respectfully (e.g. ActiveNet calendar endpoints) and return decoded response text."""
+        parsed = assert_allowed_url(url)
+        self._check_robots(parsed)
+        host = parsed.hostname.lower()
+        body_bytes = json.dumps(payload or {}).encode("utf-8")
+
+        for attempt in range(2):
+            req_headers = {
+                "User-Agent": self.user_agent,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+            if headers:
+                req_headers.update(headers)
+            req = urllib.request.Request(
+                url,
+                data=body_bytes,
+                headers=req_headers,
+                method="POST",
+            )
+            self._throttle(host)
+            try:
+                with self._open(req) as response:
+                    return response.read().decode(encoding, errors="replace")
+            except urllib.error.HTTPError as exc:
+                if exc.code in {429, 503} and attempt == 0:
+                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                    delay = min(float(retry_after), 10.0) if retry_after and retry_after.isdigit() else self.min_delay_seconds
+                    time.sleep(delay)
+                    continue
+                raise
+        raise RuntimeError(f"Failed to POST JSON to {url}")

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as events from '../services/eventService.js';
-import { buildCalendarFeed, buildSingleEventIcs } from '../services/ical.js';
+import { buildCalendarFeed, buildSingleEventIcs, isLocalUrl } from '../services/ical.js';
 import { buildEventJsonLd, serializeJsonLdForScript } from '../services/jsonld.js';
 import { text, eventId } from '../services/validation.js';
 
@@ -32,9 +32,28 @@ function escapeHtmlText(value) {
   }[ch]));
 }
 
+function getConfiguredPublicBaseUrl() {
+  const configured = (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured) && !isLocalUrl(configured)) {
+    return configured;
+  }
+  return '';
+}
+
 function getBaseUrl(req) {
+  const configured = getConfiguredPublicBaseUrl();
+  if (configured) return configured;
   const host = req.get('host');
   return host ? `${req.protocol}://${host}` : '';
+}
+
+function getPublicBaseUrl(req) {
+  const configured = getConfiguredPublicBaseUrl();
+  if (configured) return configured;
+  const host = req.get('host');
+  if (!host) return '';
+  const candidate = `${req.protocol}://${host}`;
+  return isLocalUrl(candidate) ? '' : candidate;
 }
 
 export function createFeedRoutes() {
@@ -60,7 +79,7 @@ export function createFeedRoutes() {
       : 'Southeast Saskatchewan Community Calendar';
 
     const icsBody = buildCalendarFeed(approvedEvents, {
-      baseUrl: getBaseUrl(req),
+      baseUrl: getPublicBaseUrl(req),
       calendarName,
     });
 
@@ -75,7 +94,7 @@ export function createFeedRoutes() {
   router.get('/events/:id.ics', (req, res) => {
     const id = eventId(req.params.id);
     const event = events.getEvent(id, false);
-    const icsBody = buildSingleEventIcs(event, { baseUrl: getBaseUrl(req) });
+    const icsBody = buildSingleEventIcs(event, { baseUrl: getPublicBaseUrl(req) });
 
     res.set({
       'Content-Type': 'text/calendar; charset=utf-8',
@@ -88,6 +107,12 @@ export function createFeedRoutes() {
   router.get('/event.html', (req, res) => {
     let html = readEventHtmlTemplate();
     const rawId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+
+    const publicBase = getConfiguredPublicBaseUrl();
+    if (publicBase) {
+      const metaTag = `<meta name="public-base-url" content="${escapeHtmlText(publicBase)}">`;
+      html = html.replace('</head>', `  ${metaTag}\n</head>`);
+    }
 
     if (/^\d+$/.test(rawId)) {
       try {

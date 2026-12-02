@@ -1,0 +1,6 @@
+# Core Southeast Saskatchewan collectors run on Python 3 standard library.
+# Optional PDF extraction backends for Pattern 3 (pdf_schedule.py / estevan_library.py);
+# the collector also ships with a built-in pure-stdlib FlateDecode PDF fallback.
+pypdf>=4.0.0
+# Optional alternative PDF table/layout extractor:
+# pdfplumber>=0.11.0

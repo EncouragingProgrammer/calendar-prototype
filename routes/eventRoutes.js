@@ -60,6 +60,12 @@ export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLi
   router.post('/events/bulk-review', requireAdmin, (req, res) => {
     res.json(events.bulkReviewEvents(req.body ?? {}));
   });
+  router.get('/admin/scrape/status', requireAdmin, (req, res) => {
+    const status = typeof runCollector?.getStatus === 'function'
+      ? runCollector.getStatus()
+      : { running: false, startedAt: null, finishedAt: null, lastResult: null, lastError: null };
+    res.json(status);
+  });
   router.post('/admin/scrape', requireAdmin, async (req, res) => {
     if (typeof runCollector !== 'function') {
       return res.status(503).json({ error: 'Collector runner is not configured' });
@@ -67,8 +73,13 @@ export function createEventRoutes({ requireAdmin, requireIngestKey, submissionLi
     const result = await runCollector(req);
     res.json(result);
   });
+  router.post('/admin/reclassify', requireAdmin, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await events.reclassifyUnlockedEvents());
+  });
   router.post('/ingest', requireIngestKey, (req, res) => {
-    res.json(ingestBatch(req.body));
+    const isManagedCollectorRun = req.get('x-collector-managed-run') === '1';
+    res.json(ingestBatch(req.body, { recordRun: !isManagedCollectorRun }));
   });
   router.get('/events/:id', (req, res) => {
     const isReviewer = !!req.session?.admin;

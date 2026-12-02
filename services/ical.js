@@ -102,10 +102,41 @@ export function mapIcsStatus(eventStatus) {
   return 'CONFIRMED';
 }
 
+export function isLocalUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return true;
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return true;
+  try {
+    const { hostname } = new URL(trimmed);
+    const host = hostname.toLowerCase();
+    return (
+      host === 'localhost'
+      || host === '0.0.0.0'
+      || host === '::1'
+      || host === '[::1]'
+      || host.startsWith('127.')
+      || host.endsWith('.localhost')
+    );
+  } catch {
+    return true;
+  }
+}
+
+export function resolveExportEventUrl(event, publicBaseUrl = '') {
+  for (const candidate of [event?.registration_url, event?.url, event?.source_url]) {
+    if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim()) && !isLocalUrl(candidate)) {
+      return candidate.trim();
+    }
+  }
+  const cleanBase = typeof publicBaseUrl === 'string' ? publicBaseUrl.trim().replace(/\/+$/, '') : '';
+  if (cleanBase && /^https?:\/\//i.test(cleanBase) && !isLocalUrl(cleanBase) && event?.id) {
+    return `${cleanBase}/event.html?id=${event.id}`;
+  }
+  return '';
+}
+
 function buildEventUrl(event, baseUrl) {
-  const cleanBase = (baseUrl || '').replace(/\/+$/, '');
-  if (cleanBase) return `${cleanBase}/event.html?id=${event.id}`;
-  return event.source_url && /^https?:\/\//i.test(event.source_url) ? event.source_url : '';
+  return resolveExportEventUrl(event, baseUrl);
 }
 
 function buildVEventLines(event, baseUrl) {

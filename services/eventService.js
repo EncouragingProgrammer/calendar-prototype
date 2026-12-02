@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { db } from '../db.js';
 import * as repository from '../repositories/eventRepository.js';
 import {
   validateEvent,
@@ -10,6 +11,7 @@ import {
   canonicalToken,
   computeDedupFingerprint,
 } from './validation.js';
+import { reclassifyDatabaseCategoriesAsync } from './categoryBackfill.js';
 import { storePhoto } from './images.js';
 import { keepEvent as ingestionKeepEvent } from './ingestion.js';
 import { expandEventOccurrences, addDaysLocalIso, describeRRule } from './recurrence.js';
@@ -19,7 +21,19 @@ const statuses = ['pending', 'approved', 'rejected', 'archived', 'filtered'];
 export const keepEvent = ingestionKeepEvent;
 
 export function publicEvent(event) {
-  const { review_notes, reviewed_at, account_id, attachments, filter_reason, ...visible } = event;
+  const {
+    review_notes,
+    reviewed_at,
+    account_id,
+    attachments,
+    filter_reason,
+    raw_payload_json,
+    content_hash,
+    classification_source,
+    classifier_version,
+    category_locked,
+    ...visible
+  } = event;
   return visible;
 }
 
@@ -157,9 +171,29 @@ export async function submitEvent(body) {
 
 export async function updateEvent(id, body) {
   const existing = requireEvent(id);
-  const event = validateEvent({ ...existing, ...body });
+  const merged = { ...existing, ...body };
+  const explicitCategoryChange = body.category !== undefined && body.category !== existing.category;
+  if (body.category_locked !== undefined) {
+    merged.category_locked = Number(Boolean(body.category_locked));
+    if (merged.category_locked === 1 && !body.classification_source) {
+      merged.classification_source = 'manual_override';
+    }
+  } else if (explicitCategoryChange) {
+    merged.category_locked = 1;
+    merged.classification_source = 'manual_override';
+  }
+  const event = validateEvent(merged);
   event.photo_url = await storePhoto(body.photo_url === undefined ? existing.photo_url : body.photo_url);
   repository.updateEvent(id, event);
+}
+
+export async function reclassifyUnlockedEvents(options = {}) {
+  const summary = await reclassifyDatabaseCategoriesAsync(db, options);
+  return {
+    ok: true,
+    ...summary,
+    message: `Re-classified ${summary.updated} unlocked event(s) (${summary.lockedSkipped} manual lock(s) preserved).`,
+  };
 }
 
 export function getStatusCounts() {
@@ -282,8 +316,44 @@ export function findPotentialDuplicates(candidate) {
   return [...byId.values()];
 }
 
+export const MAX_SKIPPED_DETAILS = 200;
+
+export function normalizeSkippedDetails(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const normalized = [];
+  for (const item of entries) {
+    if (!item || typeof item !== 'object') continue;
+    const rawTitle = typeof item.title === 'string' && item.title.trim()
+      ? item.title.trim().slice(0, 200)
+      : '(untitled)';
+    const rawUrl = typeof item.source_url === 'string' && item.source_url.trim()
+      ? item.source_url.trim().slice(0, 2000)
+      : null;
+    const rawReason = typeof item.reason === 'string' && item.reason.trim()
+      ? item.reason.trim().slice(0, 120)
+      : 'skipped';
+    normalized.push({ title: rawTitle, source_url: rawUrl, reason: rawReason });
+    if (normalized.length >= MAX_SKIPPED_DETAILS) break;
+  }
+  return normalized;
+}
+
+function parseSkippedDetailsJson(rawJson) {
+  if (typeof rawJson !== 'string' || !rawJson.trim()) return [];
+  try {
+    const parsed = JSON.parse(rawJson);
+    return normalizeSkippedDetails(parsed);
+  } catch {
+    return [];
+  }
+}
+
 export function getImports() {
-  return { changes: repository.listSourceChanges(), runs: repository.listScrapeRuns() };
+  const runs = repository.listScrapeRuns().map(run => ({
+    ...run,
+    skipped_details: parseSkippedDetailsJson(run.skipped_details_json),
+  }));
+  return { changes: repository.listSourceChanges(), runs };
 }
 
 export function resolveImport(body) {
@@ -307,6 +377,14 @@ export function startScrapeRun(sourceName) {
   return repository.startScrapeRun(sourceName, new Date().toISOString());
 }
 
-export function finishScrapeRun(id, counts, errors) {
-  repository.finishScrapeRun(id, new Date().toISOString(), counts, errors.join('\n') || null);
+export function finishScrapeRun(id, counts, errors, skippedDetails = []) {
+  const normalized = normalizeSkippedDetails(skippedDetails);
+  const skippedDetailsJson = normalized.length > 0 ? JSON.stringify(normalized) : null;
+  repository.finishScrapeRun(
+    id,
+    new Date().toISOString(),
+    counts,
+    errors.join('\n') || null,
+    skippedDetailsJson,
+  );
 }
