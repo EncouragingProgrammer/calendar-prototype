@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import * as repository from '../repositories/eventRepository.js';
 import { validateEvent, invalid, text } from './validation.js';
 import { storePhoto } from './images.js';
+import { ingestEvent } from './ingestion.js';
 
 const statuses = ['pending', 'approved', 'rejected', 'archived'];
 const requiredScrapeFields = ['title', 'start_time', 'source_url'];
@@ -110,4 +111,37 @@ export function startScrapeRun(sourceName) {
 
 export function finishScrapeRun(id, counts, errors) {
   repository.finishScrapeRun(id, new Date().toISOString(), counts, errors.join('\n') || null);
+}
+
+const MAX_BATCH = 500;
+
+// Saves one scraper run for one source. The Python scraper sends
+// { source_name, events: [...], errors: [...] } and gets the counts back.
+export function ingestBatch(body) {
+  const sourceName = text(body.source_name, 'source_name', 300, true);
+  const raw = body.events ?? [];
+  if (!Array.isArray(raw)) throw invalid('events must be a list');
+  if (raw.length > MAX_BATCH) throw invalid(`Send at most ${MAX_BATCH} events per request`);
+  const sourceErrors = Array.isArray(body.errors) ? body.errors.map(String).slice(0, 50) : [];
+  const runId = startScrapeRun(sourceName);
+  const counts = { added: 0, updated: 0, skipped: 0 };
+  const errors = [...sourceErrors];
+  for (const item of raw) {
+    try {
+      const event = { ...item, source_name: sourceName };
+      const [keep, reason] = keepEvent(event);
+      if (!keep) {
+        counts.skipped++;
+        errors.push(`Skipped ${event.title || 'untitled event'}: ${reason}`);
+        continue;
+      }
+      const result = ingestEvent(event);
+      if (result in counts) counts[result]++;
+    } catch (error) {
+      counts.skipped++;
+      errors.push(`${item?.title || 'untitled event'}: ${error.message}`);
+    }
+  }
+  finishScrapeRun(runId, counts, errors);
+  return { ...counts, errors };
 }

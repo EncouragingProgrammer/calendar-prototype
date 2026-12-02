@@ -1,8 +1,15 @@
 import * as repository from '../repositories/eventRepository.js';
-import { validateEvent, text, invalid } from './validation.js';
+import { validateEvent, text, invalid, CATEGORIES } from './validation.js';
+
+// Sources use their own category names. Anything we do not recognise becomes Other
+// so the event still reaches the review queue, where a reviewer can change it.
+function sourceCategory(value) {
+  const match = CATEGORIES.find(name => name.toLowerCase() === String(value ?? '').trim().toLowerCase());
+  return match || 'Other';
+}
 
 export function ingestEvent(raw) {
-  const event = validateEvent(raw);
+  const event = validateEvent({ ...raw, category: sourceCategory(raw.category) });
   const sourceName = text(raw.source_name, 'source_name', 300, true);
   const url = text(raw.source_url, 'source_url', 2000, true);
   if (!/^https?:\/\//.test(url)) throw invalid('Source URL must use HTTP or HTTPS');

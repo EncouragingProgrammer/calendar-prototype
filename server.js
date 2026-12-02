@@ -9,9 +9,10 @@ import { db, initDb } from './db.js';
 import { SQLiteSessions } from './repositories/sessionRepository.js';
 import { createEventRoutes } from './routes/eventRoutes.js';
 import { createSessionRoutes } from './routes/sessionRoutes.js';
+import { createIngestRoutes } from './routes/ingestRoutes.js';
 import { uploadDirectory } from './services/images.js';
 
-export function createApp({ adminPassword, sessionSecret, production = false }) {
+export function createApp({ adminPassword, sessionSecret, ingestToken = '', production = false }) {
   if (!adminPassword || !sessionSecret) throw new Error('Reviewer password and session secret are required');
   initDb();
   const app = express();
@@ -42,6 +43,7 @@ export function createApp({ adminPassword, sessionSecret, production = false }) 
   const submissionLimit = rateLimit({ windowMs: 15 * 60000, limit: 20, message: { error: 'Too many submissions. Try again later.' }, standardHeaders: 'draft-7', legacyHeaders: false });
   app.use('/api', createSessionRoutes({ adminPassword, loginLimit }));
   app.use('/api', createEventRoutes({ requireAdmin, submissionLimit }));
+  app.use('/api', createIngestRoutes({ ingestToken }));
   app.use('/uploads', express.static(uploadDirectory));
   app.get('/vendor/fullcalendar.js', (req, res) => res.sendFile(fileURLToPath(new URL('./node_modules/fullcalendar/index.global.min.js', import.meta.url))));
   app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
@@ -63,11 +65,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   }
   const adminPassword = process.env.ADMIN_PASSWORD || randomBytes(18).toString('base64url');
   const sessionSecret = process.env.SESSION_SECRET || randomBytes(32).toString('hex');
-  const app = createApp({ adminPassword, sessionSecret, production });
+  const ingestToken = process.env.INGEST_TOKEN || '';
+  const app = createApp({ adminPassword, sessionSecret, ingestToken, production });
   const port = Number(process.env.PORT || 3000);
   const server = app.listen(port, process.env.HOST || '127.0.0.1', () => {
     console.log(`Calendar running at http://localhost:${port}`);
     if (!process.env.ADMIN_PASSWORD) console.log(`Local reviewer password: ${adminPassword}`);
+    if (!ingestToken) console.log('Scraper import is off. Set INGEST_TOKEN in .env to turn it on.');
   });
   function shutdown() {
     server.close(() => { db.close(); process.exit(0); });

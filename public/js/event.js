@@ -20,15 +20,15 @@ async function load() {
   if (!res.ok) { box.textContent = 'Event not found.'; return; }
   const e = await res.json();
 
-  document.title = `${e.title} â€” Community Calendar`;
+  document.title = `${e.title} — Community Calendar`;
 
   const startStr = new Date(e.start_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.start_time) ? '' : '-06:00')).toLocaleString('en-CA', { timeZone: 'America/Regina' });
-  const endStr = e.end_time ? ` â€“ ${new Date(e.end_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.end_time) ? '' : '-06:00')).toLocaleString('en-CA', { timeZone: 'America/Regina' })}` : '';
+  const endStr = e.end_time ? ` – ${new Date(e.end_time + (/Z$|[+-]\d{2}:\d{2}$/.test(e.end_time) ? '' : '-06:00')).toLocaleString('en-CA', { timeZone: 'America/Regina' })}` : '';
   const isExternalLink = /^https?:\/\//.test(e.source_url || '');
   const formattedPhone = e.contact_phone ? formatPhone(e.contact_phone) : '';
 
   const shareUrl = encodeURIComponent(window.location.href);
-  const shareText = encodeURIComponent(`${e.title} â€” ${startStr}`);
+  const shareText = encodeURIComponent(`${e.title} — ${startStr}`);
 
   box.innerHTML = `
     ${e.photo_url ? `
@@ -106,7 +106,7 @@ async function load() {
       try {
         await navigator.share({
           title: e.title,
-          text: `${e.title} â€” ${startStr}`,
+          text: `${e.title} — ${startStr}`,
           url: window.location.href,
         });
       } catch {}

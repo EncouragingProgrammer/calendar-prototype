@@ -1,0 +1,7 @@
+# Store text files with Unix line endings so Windows and Mac don't show
+# every line as changed. Office files are binary.
+* text=auto eol=lf
+*.docx binary
+*.pptx binary
+*.png binary
+*.jpg binary

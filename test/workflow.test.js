@@ -22,7 +22,7 @@ const { createApp } = await import('../app.js');
 const { db, initDb } = await import('../db.js');
 const { ingestEvent } = await import('../services/ingestion.js');
 const { getEvent } = await import('../repositories/eventRepository.js');
-const app = createApp({ adminPassword: 'test-password-long', sessionSecret: 'test-secret-long-enough-for-session' });
+const app = createApp({ adminPassword: 'test-password-long', sessionSecret: 'test-secret-long-enough-for-session', ingestToken: 'test-ingest-token' });
 const server = app.listen(0, '127.0.0.1');
 await new Promise(resolve => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -119,10 +119,8 @@ test('10 MB parser accepts a 9 MB request and rejects oversized or malformed JSO
   assert.deepEqual(Object.keys(await malformed.json()), ['error']);
 });
 
-test('scraper filter retains existing decisions through the service and compatibility entry point', async () => {
+test('scraper filter keeps complete events and drops blocked or incomplete ones', async () => {
   const { keepEvent } = await import('../services/eventService.js');
-  const { keepEvent: legacyFilter } = await import('../scraper/filters.js');
-  assert.equal(keepEvent, legacyFilter);
   assert.deepEqual(keepEvent({ ...event, source_url: 'https://example.com/event' }), [true, 'ok']);
   assert.deepEqual(keepEvent({ ...event, source_url: 'https://example.com/event', description: 'BUY CHEAP tickets' }), [false, "blocked word 'buy cheap'"]);
   assert.deepEqual(keepEvent(event), [false, 'missing source_url']);
@@ -142,4 +140,39 @@ test('rate limit failures return the same JSON error shape', async () => {
   }
   assert.equal(response.status, 429);
   assert.deepEqual(Object.keys(await response.json()), ['error']);
+});
+
+test('scraper import needs the token, maps unknown categories to Other, and records the run', async () => {
+  const batch = { source_name: 'Python Test Source', errors: ['one page timed out'], events: [
+    { title: 'Jazz night', start_time: '2031-01-10T19:00', category: 'Music', source_url: 'https://example.com/jazz' },
+    { title: 'Bingo', start_time: '2031-01-11T19:00', category: 'community', source_url: 'https://example.com/bingo' },
+    { title: 'No link', start_time: '2031-01-12T19:00' },
+  ] };
+  const post = token => fetch(base + '/api/ingest', { method: 'POST', body: JSON.stringify(batch),
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) } });
+  assert.equal((await post()).status, 401);
+  assert.equal((await post('wrong-token')).status, 401);
+  const response = await post('test-ingest-token');
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual([result.added, result.updated, result.skipped], [2, 0, 1]);
+  assert.ok(result.errors.includes('one page timed out'));
+  const jazz = db.prepare("SELECT category, status FROM events WHERE title = 'Jazz night'").get();
+  assert.deepEqual({ ...jazz }, { category: 'Other', status: 'pending' });
+  assert.equal(db.prepare("SELECT category FROM events WHERE title = 'Bingo'").get().category, 'Community');
+  const again = await (await post('test-ingest-token')).json();
+  assert.deepEqual([again.added, again.updated], [0, 0]);
+  const run = db.prepare("SELECT * FROM scrape_runs WHERE source_name = 'Python Test Source' ORDER BY id LIMIT 1").get();
+  assert.equal(run.added, 2);
+  assert.match(run.error, /one page timed out/);
+});
+
+test('scraper import is refused when no token is configured', async () => {
+  const quiet = createApp({ adminPassword: 'test-password-long', sessionSecret: 'test-secret-long-enough-for-session' });
+  const other = quiet.listen(0, '127.0.0.1');
+  await new Promise(resolve => other.once('listening', resolve));
+  const response = await fetch(`http://127.0.0.1:${other.address().port}/api/ingest`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer anything' }, body: '{}' });
+  await new Promise(resolve => other.close(resolve));
+  assert.equal(response.status, 503);
 });

@@ -1,7 +1,10 @@
 """Automatic quality filters applied before human review."""
 
 # I now import date utilities that let the filter compare local and UTC timestamps safely.
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+# Saskatchewan stays on UTC-6 all year, so a fixed offset is correct here.
+SASKATCHEWAN = timezone(timedelta(hours=-6), "America/Regina")
 
 
 # I now define the minimum fields every candidate event must provide.
@@ -18,9 +21,9 @@ def _as_utc(value):
     normalized = value.strip().replace("Z", "+00:00")
     parsed = datetime.fromisoformat(normalized)
 
-    # I now treat a timestamp without an offset as UTC for deterministic local testing.
+    # A timestamp without an offset is Saskatchewan local time, the same rule the web app uses.
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=SASKATCHEWAN)
     return parsed.astimezone(timezone.utc)
 
 

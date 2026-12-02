@@ -4,9 +4,11 @@ import time
 import requests
 from bs4 import BeautifulSoup
 
+import config
+
 NAME = "My News Site"
 URL = "https://example.com/events"
-HEADERS = {"User-Agent": "SoutheastCollege-CSTTP-CalendarBot/0.1 (class project)"}
+HEADERS = {"User-Agent": config.scraper_user_agent()}
 
 
 def scrape():
@@ -19,7 +21,7 @@ def scrape():
         events.append(
             {
                 "title": card.select_one("h2").get_text(strip=True),
-                "start_time": "TODO: convert to ISO 8601",
+                "start_time": "TODO: convert to Saskatchewan local time, e.g. 2026-11-07T10:00",
                 "source_url": URL,
             }
         )

@@ -23,13 +23,15 @@ export function localDate(value, name, required = false) {
   return result.slice(0, 16);
 }
 
+export const CATEGORIES = ['Arts', 'Community', 'Family', 'Sports', 'Other'];
+
 export function validateEvent(body) {
   const event = {};
   for (const name of ['title', 'description', 'location', 'address', 'category', 'contact_name', 'contact_phone', 'contact_email']) {
     event[name] = text(body[name], name, name === 'description' ? 10000 : 300, name === 'title');
   }
   event.category ||= 'Other';
-  if (!['Arts', 'Community', 'Family', 'Sports', 'Other'].includes(event.category)) throw invalid('Choose a supported category');
+  if (!CATEGORIES.includes(event.category)) throw invalid('Choose a supported category');
   event.start_time = localDate(body.start_time, 'start_time', true);
   event.end_time = localDate(body.end_time, 'end_time');
   if (event.end_time && event.end_time < event.start_time) throw invalid('End time must be on or after start time');

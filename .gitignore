@@ -16,3 +16,6 @@ uploads/
 .env
 *.db-wal
 *.db-shm
+# Local output from the scraper, backups and Golden West dry runs
+output/
+backups/

@@ -1,7 +1,7 @@
-name: JavaScript checks
+name: Checks
 on: [push, pull_request]
 jobs:
-  test:
+  web-app:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,3 +12,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:browser
+  scraper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p "test_*.py" -v
