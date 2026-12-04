@@ -22,15 +22,15 @@ flowchart LR
 ### Key Capabilities
 
 - **Public Calendar & Navigation (`/`, `/event.html`, `/submit.html`):**
-  - Day-grouped **Agenda**, **Month**, and **Week** views synced cleanly via explicit `URLSearchParams` (`?view=`, `?date=`, `?range=`, `?town=`, `?category=`, `?status=`, `?q=`), plus quick presets (`Today`, `This Weekend`, `This Month`, `Next 30 Days`), month/year jump controls, interactive metadata pills, contextual Back-to-Calendar links, Previous/Next event stepping, and mobile-responsive event cards.
+  - Day-grouped **Agenda**, **Month**, and **Week** views synced cleanly via explicit `URLSearchParams` (`?view=`, `?date=`, `?range=`, `?town=`, `?category=`, `?status=`, `?q=`), plus quick presets (`Today`, `This Weekend`, `This Month`, `Next 30 Days`), month/year jump controls, interactive metadata pills, clickable Google Maps location/address links (`public/js/maps.js` with `rel="noopener noreferrer"`), clickable event descriptions on agenda cards (`public/js/calendar.js`) opening the event detail page without interfering with nested map links or buttons, contextual Back-to-Calendar links, Previous/Next event stepping, and mobile-responsive event cards.
 - **4-Pattern Python Collector & Universal 3-Layer HTML Pipeline (`python_scraper/`):**
   - **Pattern 1:** City of Estevan multi-route extractor (`estevan_ca.py`) and booking/league schedule adapter (`schedule_api.py` for ActiveNet & SJHL/HockeyTech).
   - **Pattern 2:** Multi-town regional aggregator hub adapter (`regional_hubs.py`) routing each event to its true municipality or First Nation via `python_scraper/venues.py`.
-  - **Pattern 3:** Reusable monthly PDF schedule extractor (`pdf_schedule.py`) using optional `pypdf`/`pdfplumber` with a built-in pure-stdlib `FlateDecode` fallback.
+  - **Pattern 3:** Reusable monthly PDF schedule extractor (`pdf_schedule.py`) using `pdf_extract.py` (optional `pypdf`/`pdfplumber` with a built-in pure-stdlib `FlateDecode` fallback) and `text_quality.py` to detect garbled font encodings and fall back cleanly to human-readable titles while preserving original PDF URLs.
   - **Pattern 4:** Plug-and-play inbound `.ics` feed adapter (`ics_feed.py`) with `ETag`/`Last-Modified`/SHA-256 unchanged-feed skipping and a 3-error circuit breaker (`SourceHealthTracker`).
-  - **Universal 3-Layer HTML Extraction (`parsers.py`, `filters.py`):** Runs Layer 1 (JSON-LD, `.ics`, Tribe REST JSON) -> Layer 2 (HTML calendar grids, tables, and cards) -> Layer 3 (plain-text upcoming lines & bounded weekly recurrences), filtering out empty placeholders and routine utility/admin notices while keeping strict priority status detection (preventing false-positive `cancelled` tags on cancellation policy boilerplate).
+  - **Universal 3-Layer HTML Extraction (`parsers.py`, `normalizer.py`, `filters.py`):** Runs Layer 1 (JSON-LD, `.ics`, Tribe REST JSON) -> Layer 2 (HTML calendar grids, tables, and cards) -> Layer 3 (plain-text upcoming lines & bounded weekly recurrences), preserving safe event image URLs (`photo_url`, `image_url`, `image`, `thumbnail_url` via `services/ingestion.js`), filtering out empty placeholders and routine utility/admin notices, and keeping strict priority status detection (preventing false-positive `cancelled` tags on cancellation policy boilerplate).
 - **SQLite v3 Storage & Moderation Workbench (`/review.html`):**
-  - WAL mode (`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON`), `raw_payload_json` capture, deterministic `content_hash` upserts, `category_locked` manual override protection, metadata-filtered proposed source updates, live collector status polling (`/api/admin/scrape/status`), and inspectable skipped-item details in Import history.
+  - WAL mode (`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON`), `raw_payload_json` capture, deterministic `content_hash` upserts, `category_locked` manual override protection, metadata-filtered proposed source updates with clickable URLs in the **Source changes** diff table (`public/js/linkify.js`), scraped event thumbnail previews beside review cards (`public/js/review.js`, gracefully removing broken images), live streaming collector progress and a default-collapsed back-room terminal log (`public/js/collectorPanel.js`, `services/collectorState.js`, `services/collectorService.js` spawning Python with `PYTHONUNBUFFERED=1` and a 180s timeout, polled via `GET /api/admin/scrape/status`), and inspectable skipped-item details in Import history.
 - **Public Feeds & Cookie-Free Edge Caching:**
   - `/events.ics`, `/events/:id.ics`, `/event.html`, anonymous `GET /api/events`, and anonymous `GET /api/events/:id` emit **zero `Set-Cookie` headers** and set public cache headers (`America/Regina` `VTIMEZONE` & `Schema.org/Event`).
 
@@ -45,7 +45,7 @@ npm install
 npm start
 ```
 
-On first local run (`npm start` outside CI/production), [scripts/ensure-env.js](scripts/ensure-env.js) automatically creates `.env` (with `ADMIN_PASSWORD=local-review-pass`, `AUTO_SEED=false`, and `SEED_SAMPLE_DATA=false`) and generates `python_scraper/sources/sources.json` from `python_scraper/sources/sources.example.json` with the verified Southeast Saskatchewan regional feeds enabled (unless `SCRAPER_SOURCES_CONFIG` is explicitly set). Fresh clones start with an empty SQLite database (`0` pre-populated events) so you can sign in immediately at [http://127.0.0.1:3000/review.html](http://127.0.0.1:3000/review.html) using `local-review-pass` (also printed in the terminal), click **Run Collector Now**, and populate the moderation queue with zero manual config edits, or browse the calendar at [http://localhost:3000](http://localhost:3000).
+On first local run (`npm start` outside CI/production), [scripts/ensure-env.js](scripts/ensure-env.js) automatically creates `.env` (with `ADMIN_PASSWORD=local-review-pass`, `AUTO_SEED=false`, and `SEED_SAMPLE_DATA=false`) and generates `python_scraper/sources/sources.json` from `python_scraper/sources/sources.example.json` with the 17 verified Southeast Saskatchewan regional feeds enabled (unless `SCRAPER_SOURCES_CONFIG` is explicitly set). Fresh clones start with an empty SQLite database (`0` pre-populated events) so you can sign in immediately at [http://127.0.0.1:3000/review.html](http://127.0.0.1:3000/review.html) using `local-review-pass` (also printed in the terminal), click **Run Collector Now**, and populate the moderation queue with zero manual config edits, or browse the calendar at [http://localhost:3000](http://localhost:3000). Across Windows, macOS, and Linux, `services/isMainModule.js` normalizes `realpathSync` and Windows drive-letter casing across `scripts/ensure-env.js`, `scripts/seed.js`, and `server.js` so `npm start` executes reliably regardless of working-directory letter casing.
 
 To optionally populate synthetic Southeast Saskatchewan sample events into a local dev database (never enabled in `NODE_ENV=production`), set `AUTO_SEED=true` (or `SEED_SAMPLE_DATA=true`) in `.env` or run:
 
@@ -116,14 +116,14 @@ npm run backup
 calendar-prototype/
 ├── data/               # SQLite schema definition (schema.sql)
 ├── docs/               # Architecture and HTTP/Feed API documentation
-├── public/             # Clean-room static frontend (Agenda UI, submit, review, event detail)
-├── python_scraper/     # Python 3 polite 4-pattern collector, venues dictionary, 3-layer parser
+├── public/             # Clean-room static frontend (calendar, submit, review, event detail + maps/linkify/collectorPanel helpers)
+├── python_scraper/     # Python 3 polite 4-pattern collector, venues dictionary, 3-layer parser, PDF & text-quality helpers
 ├── repositories/       # Parameterized SQLite queries (events & sessions)
 ├── routes/             # Express routers (feedRoutes, eventRoutes, sessionRoutes)
 ├── scraper/            # Compatibility filter re-export (scraper/filters.js)
-├── scripts/            # Database backup, category backfill, and isolated seed utilities
-├── services/           # Validation, ingestion, recurrence, iCalendar, JSON-LD, images
-├── test/               # Node test suite, Playwright browser suite, and offline fixtures
+├── scripts/            # First-run setup (ensure-env.js), database backup, category backfill, and isolated seed utilities
+├── services/           # Validation, ingestion, recurrence, iCalendar, JSON-LD, images, collector streaming, ESM entry guard
+├── test/               # Node test suites (workflow, collector_and_maps, startup_entry), Playwright browser suite, fixtures
 ├── db.js               # SQLite initialization, WAL pragmas & idempotent schema migrations
 └── server.js           # HTTP server entrypoint, Helmet security headers, proxy & session gating
 ```

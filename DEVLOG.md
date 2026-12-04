@@ -82,3 +82,22 @@ Work completed on November 11, 2026 (America/Regina), building on `js-playground
   - Added clickable Category, Venue, and Status pills, explicit `URLSearchParams` synchronization, persistent view/date/filter return links, quick range presets (`Today`, `This Weekend`, `This Month`, `Next 30 Days`), month/year jump selectors, right-side Agenda card thumbnails/excerpts, server-backed `/api/admin/scrape/status` polling, and a pixelated matrix active state inside the Run Collector button.
 - **Deployment Hardening & Repo Hygiene:**
   - Hardened `server.js` for reverse-proxy HTTPS deployments (`TRUST_PROXY`, `PUBLIC_BASE_URL`, `HOST`, `PORT`, `referrerPolicy`, strict production secret validation with placeholder rejection), refreshed `.env.example` and `.gitignore`, and kept all templates in `python_scraper/sources/sources.example.json` disabled by default.
+
+## Session 6 — Zero-Config Startup, Garbled PDF Handling, Review/Calendar UX Polish & Windows ESM Startup Fix
+
+- **Goal:** Remove fresh-clone setup friction, harden PDF and image ingestion, modernize admin collector visibility and calendar/review links, and resolve the Windows ESM startup regression on `feat/hybrid-clean-room`.
+- **Zero-Config Local Onboarding & Empty DB Defaults:**
+  - Added `AUTO_SEED=false` and `SEED_SAMPLE_DATA=false` defaults in `.env.example` and `scripts/seed.js` (`--force` required manually; permanently blocked in `NODE_ENV=production`) so fresh clones start with `0` pre-populated events.
+  - Updated `scripts/ensure-env.js` (`ensureLocalSetup`, `ensureEnvFile`, `ensureSourcesConfig`) and `server.js` startup initialization to auto-generate `.env` (`ADMIN_PASSWORD=local-review-pass`) and `python_scraper/sources/sources.json` (17 verified Southeast Saskatchewan feeds enabled) outside CI/production unless `SCRAPER_SOURCES_CONFIG` is explicitly set.
+- **Garbled PDF Font-Encoding Protection:**
+  - Added `python_scraper/text_quality.py` and `python_scraper/pdf_extract.py` (integrated into `pdf_schedule.py`, `estevan_library.py`, `normalizer.py`, and `filters.py`) to detect scrambled PDF glyph encodings, replace unreadable titles with clean human-readable fallback titles, and preserve original PDF `source_url` links for reviewers.
+- **Live Collector Progress & Collapsed Back-Room Terminal Log:**
+  - Updated `python_scraper/run.py` to emit `[PROGRESS]` updates to `stderr` while keeping `stdout` clean for `--json`; updated `services/collectorService.js` to stream output with `spawn` (`PYTHONUNBUFFERED=1`, 180s default timeout) into `services/collectorState.js` (`GET /api/admin/scrape/status`).
+  - Added `public/js/collectorPanel.js` displaying live stage/elapsed/source progress bars while keeping the back-room terminal log collapsed (`Show log`, `aria-expanded="false"`) on page load and resetting to hidden whenever a new run starts.
+- **Public Calendar, Map Links & Admin Review UX Polish:**
+  - Added `public/js/maps.js` (`buildMapUrl`, `formatPlace`) rendering clickable Google Maps address/venue links (`rel="noopener noreferrer"`).
+  - Updated `public/js/calendar.js` and `public/style.css` so agenda card descriptions navigate cleanly to the event detail page without intercepting nested map links or buttons.
+  - Added `public/js/linkify.js` (`renderLinkedText`, `resolveSafeImageUrl`) to make URLs inside the **Source changes** diff table clickable and validate safe image URLs; updated `parsers.py`, `normalizer.py`, `services/ingestion.js` (`extractIngestPhotoUrl`), and `public/js/review.js` so scraped event thumbnails display cleanly beside review cards and hide gracefully on load error.
+- **Windows ESM Main-Module Fix & Documentation Sync:**
+  - Added `services/isMainModule.js` normalizing `realpathSync` and case-insensitive `win32` `file://` URL matching across `scripts/ensure-env.js`, `scripts/seed.js`, and `server.js`, fixing the Windows regression where lowercase `c:\...` paths exited `npm start` silently with code `0`.
+  - Added `test/collector_and_maps.test.js` and `test/startup_entry.test.js` (isolated fresh-tree `npm start` + `isMainModule` checks) and synchronized all project Markdown documentation (`README.md`, `docs/ARCHITECTURE.md`, `docs/API.md`, `python_scraper/README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `DEVLOG.md`).

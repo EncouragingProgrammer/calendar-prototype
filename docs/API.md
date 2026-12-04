@@ -18,7 +18,7 @@ Anonymous `GET /api/events` and `GET /api/events/:id` responses emit zero `Set-C
 
 | Method | Path | Behavior |
 | --- | --- | --- |
-| `GET` | `/api/events` | List approved events; supports `status`, `q`, `category`, `town` (Estevan, RM of Estevan, Weyburn, Bienfait, Macoun, Ocean Man First Nation, Lampman, Midale, Torquay, Benson, Oxbow, Alameda, Carnduff, Stoughton, Carlyle, or `Online`), `from`, `to`, and `expand=true\|false` for `rrule` occurrences. Non-`approved` `status` requires reviewer auth |
+| `GET` | `/api/events` | List approved events; supports `status`, `q`, `category`, `town` (Estevan, RM of Estevan, Weyburn, Bienfait, Macoun, Ocean Man First Nation, Pheasant Rump Nakota First Nation, White Bear First Nations, Lampman, Midale, Torquay, Benson, Oxbow, Alameda, Carnduff, Stoughton, Carlyle, or `Online`), `from`, `to`, and `expand=true\|false` for `rrule` occurrences. Non-`approved` `status` requires reviewer auth |
 | `GET` | `/api/events/:id` | Return approved event details (plus `recurrence_summary`), or any status for signed-in reviewers |
 | `POST` | `/api/events/check-duplicate` | Rate-limited (60 req / 15 min) non-destructive duplicate check returning safe summary fields `{ "duplicates": [...] }` |
 | `POST` | `/api/events` | Rate-limited (20 req / 15 min) community event submission, always queued as `pending` |
@@ -33,7 +33,7 @@ Anonymous `GET /api/events` and `GET /api/events/:id` responses emit zero `Set-C
 
 | Method | Path | Auth | Behavior |
 | --- | --- | --- | --- |
-| `POST` | `/api/ingest` | `X-Ingest-Key` header | Accepts an event object, array, or `{ "events": [...] }` batch from `python_scraper/`, runs filter/dedup rules, stores filtered records as `status = 'filtered'`, creates valid new records as `status = 'pending'`, and holds changed details in `source_events` for review |
+| `POST` | `/api/ingest` | `X-Ingest-Key` header | Accepts an event object, array, or `{ "events": [...] }` batch from `python_scraper/`, runs filter/dedup rules, extracts safe image URLs (`photo_url`, `image_url`, `image`, `thumbnail_url`), captures compact `skipped_details`, stores filtered records as `status = 'filtered'`, creates valid new records as `status = 'pending'`, and holds changed details in `source_events` for review. Optional `x-collector-managed-run: 1` avoids duplicating `scrape_runs` rows when invoked by `POST /api/admin/scrape` |
 
 Response shape for `POST /api/ingest`:
 
@@ -62,6 +62,28 @@ Response shape for `POST /api/ingest`:
 | `POST` | `/api/events/archive-past` | Reviewer session | Archive approved events whose end time (or start date end) has passed |
 | `GET` | `/api/admin/counts` | Reviewer session | Return live per-status event counts (`pending`, `approved`, `rejected`, `filtered`, `archived`) |
 | `GET` | `/api/admin/backup` | Reviewer session | Stream a consistent SQLite `.db` snapshot attachment (`Content-Type: application/vnd.sqlite3`) |
-| `POST` | `/api/admin/scrape` | Reviewer session | Concurrency-locked manual trigger executing `python -m python_scraper.run --json` against active feeds and returning counts, per-source breakdown (`sources`), and diagnostics |
+| `POST` | `/api/admin/scrape` | Reviewer session | Concurrency-locked (`409` if busy) streaming trigger executing `python -m python_scraper.run --json` (`PYTHONUNBUFFERED=1`, 180s default timeout) against active feeds and returning counts, per-source breakdown (`sources`), and diagnostics |
+| `GET` | `/api/admin/scrape/status` | Reviewer session | Poll live collector run state (`running`, `startedAt`, `finishedAt`, `elapsedMs`, `stage`, `currentSource`, `completedSources`, `totalSources`, `percent`, `logs`, `lastResult`, `lastError`) |
+| `POST` | `/api/admin/reclassify` | Reviewer session | Reclassify unlocked (`category_locked = 0`) events and return updated classification counts (`Cache-Control: no-store`) |
 | `GET` | `/api/imports` | Reviewer session | List pending source updates and recent ingest runs |
 | `POST` | `/api/imports/resolve` | Reviewer session | Accept or dismiss a proposed source snapshot (`{ source_name, source_id, proposed, accept }`) |
+
+Response shape for `GET /api/admin/scrape/status`:
+
+```json
+{
+  "running": true,
+  "startedAt": "2026-12-03T18:00:00.000Z",
+  "finishedAt": null,
+  "elapsedMs": 4200,
+  "stage": "collecting",
+  "currentSource": "City of Estevan",
+  "completedSources": 2,
+  "totalSources": 17,
+  "percent": 12,
+  "logs": [{ "ts": "2026-12-03T18:00:01.000Z", "level": "info", "text": "Fetching City of Estevan..." }],
+  "lastResult": null,
+  "lastError": null
+}
+```
+(`stage` is one of `idle | starting | collecting | ingesting | completed | error`; `logs` holds up to 80 `{ ts, level, text }` entries.)

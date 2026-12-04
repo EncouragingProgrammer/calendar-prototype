@@ -1,7 +1,6 @@
 // Strictly for isolated local testing and CI verification. Never import from server startup or run against staging/production databases.
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
 import { db, initDb } from '../db.js';
+import { isMainModule } from '../services/isMainModule.js';
 import { validateEvent } from '../services/validation.js';
 import * as repository from '../repositories/eventRepository.js';
 
@@ -178,7 +177,7 @@ export function seedSyntheticEvents({ force = false, env = process.env } = {}) {
   return { inserted, skipped, total: SYNTHETIC_SEED_EVENTS.length, disabled: false };
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   const force = process.argv.includes('--force');
   const result = seedSyntheticEvents({ force });
   if (result.disabled) {

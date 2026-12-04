@@ -15,7 +15,7 @@ This package collects public community events across Southeast Saskatchewan and 
 
 ### 1. Configure Verified Regional Sources
 
-Copy `python_scraper/sources/sources.example.json` to an untracked `python_scraper/sources/sources.json` file (or pass `--sources-config` / `SCRAPER_SOURCES_CONFIG`), enable only verified open or written-partner feeds, and run a dry-run check first:
+On local startup (`npm start` outside CI/production), `scripts/ensure-env.js` automatically creates an untracked `python_scraper/sources/sources.json` from `python_scraper/sources/sources.example.json` with 17 verified Southeast Saskatchewan feeds enabled when neither `sources.json` nor `SCRAPER_SOURCES_CONFIG` is configured. For custom setups or production deployments, copy `python_scraper/sources/sources.example.json` yourself (or pass `--sources-config` / `SCRAPER_SOURCES_CONFIG`), enable only verified feeds, and run a dry-run check first:
 
 ```bash
 python -m python_scraper.run --sources-config ./python_scraper/sources/sources.json --dry-run
@@ -55,3 +55,10 @@ python -m python_scraper.run --fixture-dir test/fixtures --dry-run
 ## Ethical Collector Guarantees (`fetcher.py`)
 
 Every live source uses `PoliteFetcher`, which automatically enforces `robots.txt` rules, sends a transparent collector `User-Agent`, applies per-domain request throttling, honors `Retry-After`, caches `ETag`/`Last-Modified`/SHA-256 validators, and maintains a hard domain denylist (`discoverestevan.com`, `gwevents.ca`).
+
+## Content Quality, Images & Live Progress
+
+- **Garbled PDF Font-Encoding Protection (`text_quality.py`, `pdf_extract.py`):** Evaluates extracted PDF text across `pdf_schedule.py`, `estevan_library.py`, `normalizer.py`, and `filters.py`; when broken glyph/font encodings produce unreadable output, it replaces scrambled strings with clean human-readable fallback titles while preserving the original PDF `source_url` so reviewers can still open the source schedule.
+- **Event Image Preservation (`parsers.py`, `normalizer.py`):** Extracts and normalizes safe `http://`/`https://` event image URLs (`photo_url`, `image_url`, `image`, `thumbnail_url`) alongside JSON-LD and HTML cards so scraped items display thumbnails during moderation review.
+- **Live Streaming Progress (`run.py`):** Prints `[PROGRESS] <completed>/<total> <detail>` lines to `stderr` for `services/collectorService.js` (`PYTHONUNBUFFERED=1`) while keeping `stdout` strictly reserved for the single `--json` summary payload.
+- **Optional Local LLM Fallback (`ollama_classifier.py`):** Disabled by default (`OLLAMA_CLASSIFY_ENABLED=false`); only classifies ambiguous categories when explicitly enabled against a local Ollama server.

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from '../services/isMainModule.js';
 
 const defaultRootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -166,6 +167,6 @@ export function ensureLocalSetup({
   return { env: envResult, sources: sourcesResult };
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   ensureLocalSetup();
 }
