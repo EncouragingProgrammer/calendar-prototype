@@ -3,35 +3,133 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Community Calendar</title>
+  <meta name="theme-color" content="#183a3a">
+  <title>Discover Estevan | Local events</title>
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
-  <!-- FullCalendar draws the month/week/list views for us -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Community Calendar</h1>
-    <nav><a href="/">Calendar</a> <a href="/review.html">Review queue</a></nav>
+  <header class="site-header">
+    <div class="brand-lockup">
+      <p class="eyebrow">Southeast Saskatchewan</p>
+      <h1>Discover Estevan</h1>
+    </div>
+    <nav aria-label="Main navigation">
+      <a href="/" aria-current="page">Explore</a>
+      <a href="/organizer.html">Organizer portal</a>
+      <a href="/review.html">Review queue</a>
+    </nav>
   </header>
 
-  <main>
-    <section class="filters">
-      <label>Search <input id="search" type="text" placeholder="Title or location"></label>
-      <label>Category
-        <select id="category">
-          <option value="">All</option>
-          <option>Arts</option>
-          <option>Community</option>
-          <option>Family</option>
-          <option>Sports</option>
-          <option>Other</option>
-        </select>
-      </label>
+  <main class="discover-main">
+    <section class="discover-hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow">Good things happen close to home</p>
+        <h2 id="hero-title">Find your next moment.</h2>
+        <p>Discover community events across Estevan and Southeast Saskatchewan—from a quiet afternoon out to a full weekend of local fun.</p>
+        <div class="hero-actions">
+          <a class="button-link" href="/organizer.html">Share a community event</a>
+          <a class="hero-secondary" href="#event-explorer">Explore events</a>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <span class="hero-sun"></span>
+        <span class="hero-hill hero-hill-back"></span>
+        <span class="hero-hill hero-hill-front"></span>
+      </div>
     </section>
-    <div id="calendar"></div>
+
+    <section id="event-explorer" class="event-explorer" aria-labelledby="explorer-title">
+      <div class="explorer-heading">
+        <div>
+          <p class="eyebrow">Make a plan</p>
+          <h2 id="explorer-title">What’s happening?</h2>
+        </div>
+        <p>Browse approved events from local sources and organizations.</p>
+      </div>
+
+      <div class="date-presets" role="group" aria-label="Quick date filters">
+        <button type="button" data-date-preset="upcoming" aria-pressed="true">Upcoming</button>
+        <button type="button" data-date-preset="today" aria-pressed="false">Today</button>
+        <button type="button" data-date-preset="weekend" aria-pressed="false">This weekend</button>
+      </div>
+
+      <section class="filters calendar-filters" aria-label="Filter events">
+        <label for="search">Search events
+          <input id="search" type="search" placeholder="Event, details, or place">
+        </label>
+        <label for="category">Category
+          <select id="category">
+            <option value="">All categories</option>
+          </select>
+        </label>
+        <label for="community">Community
+          <select id="community">
+            <option value="">All communities</option>
+          </select>
+        </label>
+        <label for="practical-tag">Practical tag
+          <select id="practical-tag">
+            <option value="">All tags</option>
+            <option value="free">Free</option>
+            <option value="family-friendly">Family-friendly</option>
+            <option value="accessibility">Accessibility information</option>
+          </select>
+        </label>
+        <button id="clear-filters" class="quiet-button" type="button">Reset filters</button>
+      </section>
+
+      <details class="custom-date-range">
+        <summary>Choose a date range</summary>
+        <div class="date-range-fields">
+          <label for="from-date">From
+            <input id="from-date" type="date">
+          </label>
+          <label for="to-date">Through
+            <input id="to-date" type="date">
+          </label>
+          <p>Dates are inclusive and use Saskatchewan local dates.</p>
+        </div>
+      </details>
+      <p class="filter-help">Community filters use explicit event assignments. “All communities” also includes events that haven’t been assigned to a community.</p>
+      <p class="feed-export"><a id="feed-ics-link" class="button-link" href="/events.ics" download>Download filtered events (.ics)</a><span>Includes only approved events matching the filters.</span></p>
+      <p id="feed-status" class="status-line" role="status" aria-live="polite"></p>
+
+      <div class="view-switch" role="group" aria-label="Choose event view">
+        <button type="button" data-event-view="feed" aria-pressed="true">Upcoming list</button>
+        <button type="button" data-event-view="calendar" aria-pressed="false">Calendar</button>
+        <button type="button" data-event-view="map" aria-pressed="false">Map</button>
+      </div>
+
+      <section id="feed-view" aria-label="Upcoming events">
+        <div id="upcoming-events" class="upcoming-grid" aria-live="polite"></div>
+      </section>
+      <section id="calendar-view" aria-label="Calendar view" hidden>
+        <p id="calendar-status" class="status-line" role="status" aria-live="polite"></p>
+        <div id="calendar"></div>
+      </section>
+      <section id="map-view" aria-label="Map view" hidden>
+        <p id="map-status" class="status-line" role="status" aria-live="polite"></p>
+        <p id="map-empty" class="map-empty">
+          Map pins appear only after a reviewer verifies an event’s exact coordinates. We never guess a pin from the venue name.
+        </p>
+        <div id="event-map" aria-label="Map of approved events with reviewer-verified locations" role="region" hidden></div>
+        <div class="mapped-event-list">
+          <h3>Events on the map</h3>
+          <ul id="mapped-events"></ul>
+        </div>
+        <p class="map-credit">Map tiles © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.</p>
+      </section>
+    </section>
   </main>
 
+  <footer class="site-footer">
+    <p>Made for the people and places of Southeast Saskatchewan.</p>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="/js/calendar.js"></script>
 </body>
 </html>

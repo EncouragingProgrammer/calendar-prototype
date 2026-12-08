@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Organizer portal | Discover Estevan</title>
+  <script src="/js/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand-lockup">
+      <p class="eyebrow">For local organizers</p>
+      <h1>Discover Estevan</h1>
+    </div>
+    <nav aria-label="Main navigation"><a href="/">Explore events</a> <a href="/review.html">Review queue</a></nav>
+  </header>
+  <main class="organizer-main">
+    <section class="organizer-hero" aria-labelledby="organizer-page-title">
+      <p class="eyebrow">Bring your community together</p>
+      <h2 id="organizer-page-title">Your event belongs here.</h2>
+      <p>Share the details, add the date and time, and attach a flyer if you have one. A local reviewer checks every submission before it appears on the public calendar.</p>
+      <ol class="organizer-steps">
+        <li><span>1</span> Add your event</li>
+        <li><span>2</span> We review it locally</li>
+        <li><span>3</span> Neighbours discover it</li>
+      </ol>
+    </section>
+
+    <section id="organizer-auth">
+      <section class="card organizer-preview" aria-labelledby="organizer-preview-title">
+        <div class="preview-heading">
+          <div>
+            <p class="section-kicker">Event submission preview</p>
+            <h2 id="organizer-preview-title">What you can add</h2>
+          </div>
+          <span class="preview-label">Available after sign-in</span>
+        </div>
+        <p class="organizer-verification-note" role="note">
+          <strong>Registration is reviewed first.</strong> Register your organization below. After a local reviewer verifies it, sign in to complete and submit the event. Submissions then wait for event review before appearing publicly.
+        </p>
+        <div class="preview-fields" aria-label="Preview of event date, time, and flyer fields">
+          <label>Start date and time
+            <input type="datetime-local" disabled aria-label="Preview: start date and time">
+          </label>
+          <label>End date and time <span class="optional-label">Optional</span>
+            <input type="datetime-local" disabled aria-label="Preview: optional end date and time">
+          </label>
+          <label class="flyer-picker preview-flyer">
+            <span class="flyer-picker-title">Add a flyer <span class="optional-label">Optional</span></span>
+            <span class="flyer-picker-hint">PDF, PNG, JPG, JPEG, or WEBP · 12 MB maximum</span>
+            <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" disabled aria-label="Preview: optional event flyer upload">
+          </label>
+        </div>
+        <p class="field-help">Flyers are shared only with your organization and the local reviewer, not displayed on the public calendar.</p>
+      </section>
+
+      <div class="card">
+        <p class="section-kicker">Already registered?</p>
+        <h2>Welcome back</h2>
+        <p>Sign in to share an event or manage your submissions.</p>
+        <form id="organizer-login-form" class="portal-form">
+          <label>Email <input name="email" type="email" autocomplete="username" required></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+          <button type="submit">Sign in</button>
+        </form>
+        <p id="organizer-login-message" role="status" aria-live="polite"></p>
+      </div>
+      <div class="card">
+        <p class="section-kicker">New to Discover Estevan?</p>
+        <h2>Register your organization</h2>
+        <p>Tell us who you are. A local reviewer will check the registration; you can sign in after verification.</p>
+        <form id="organizer-register-form" class="portal-form">
+          <label>Organization name <input name="organization_name" maxlength="160" required></label>
+          <label>Contact name <input name="contact_name" maxlength="120" autocomplete="name" required></label>
+          <label>Email <input name="email" type="email" autocomplete="email" required></label>
+          <label>Password <input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+          <button type="submit">Request verification</button>
+        </form>
+        <p id="organizer-register-message" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section id="organizer-portal" hidden>
+      <div class="card organizer-welcome">
+        <h2 id="organizer-heading"></h2>
+        <p>Your new events and requested changes stay in the local review queue until approved.</p>
+        <button id="organizer-sign-out" type="button">Sign out</button>
+        <p id="organizer-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <section class="card organizer-submit-card" aria-labelledby="submit-event-title">
+        <p class="section-kicker">The details people need</p>
+        <h2 id="submit-event-title">Share an event</h2>
+        <p class="form-intro">A clear title, date, time, and place help neighbours decide to come. Add a flyer or event link to give them more information.</p>
+        <form id="organizer-event-form" class="portal-form event-form">
+          <fieldset class="form-section">
+            <legend>Event details</legend>
+            <label>Event title <input name="title" maxlength="200" autocomplete="off" placeholder="e.g., Winter market at the hall" required></label>
+            <label>Description <textarea name="description" maxlength="5000" rows="4" placeholder="What should people know before they arrive?"></textarea></label>
+            <div class="event-date-grid">
+              <label>Start date and time
+                <input name="start_time" type="datetime-local" aria-describedby="event-time-help" required>
+              </label>
+              <label>End date and time <span class="optional-label">Optional</span>
+                <input name="end_time" type="datetime-local" aria-describedby="event-time-help">
+              </label>
+            </div>
+            <p id="event-time-help" class="field-help">Choose the date and time as it will happen in Saskatchewan. If you add an end time, it must be after the start.</p>
+            <div class="event-date-grid">
+              <label>Location <input name="location" maxlength="300" placeholder="Venue name and town"></label>
+              <label>Community
+                <select name="community_slug">
+                  <option value="">Not specified</option>
+                </select>
+              </label>
+              <label>Category
+                <select name="category" required>
+                  <option>Community</option>
+                  <option>Arts</option>
+                  <option>Family</option>
+                  <option>Sports</option>
+                  <option>Other</option>
+                </select>
+              </label>
+            </div>
+            <label>Event information link <span class="optional-label">Optional</span>
+              <input name="source_url" type="url" maxlength="2000" placeholder="https://">
+            </label>
+          </fieldset>
+
+          <fieldset class="form-section flyer-section">
+            <legend>Add a flyer <span class="optional-label">Optional</span></legend>
+            <p class="field-help">A poster helps reviewers confirm the details. Upload a PDF or image (PNG, JPG, or WebP), up to 12 MB.</p>
+            <label class="flyer-picker">
+              <span class="flyer-picker-title">Choose a flyer from your device</span>
+              <span class="flyer-picker-hint">PDF, PNG, JPG, JPEG, or WEBP · 12 MB maximum</span>
+              <input id="event-flyer" name="flyer" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" aria-describedby="flyer-privacy">
+            </label>
+            <p id="flyer-privacy" class="field-help">Flyers are private to your organization and the local reviewer; they are not shown on the public calendar.</p>
+            <div id="flyer-preview" class="flyer-preview" aria-live="polite"></div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Repeat schedule</legend>
+            <label>Frequency
+              <select name="frequency" class="recurrence-frequency">
+                <option value="">Does not repeat</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </label>
+            <div class="recurrence-fields" hidden>
+              <label>Repeat every
+                <input name="interval" type="number" min="1" max="4" value="1">
+                interval(s)
+              </label>
+              <label>Repeat until <input name="until" type="date"></label>
+              <fieldset class="weekday-fields">
+                <legend>Weekdays (weekly only)</legend>
+                <label><input type="checkbox" name="weekday" value="MO"> Mon</label>
+                <label><input type="checkbox" name="weekday" value="TU"> Tue</label>
+                <label><input type="checkbox" name="weekday" value="WE"> Wed</label>
+                <label><input type="checkbox" name="weekday" value="TH"> Thu</label>
+                <label><input type="checkbox" name="weekday" value="FR"> Fri</label>
+                <label><input type="checkbox" name="weekday" value="SA"> Sat</label>
+                <label><input type="checkbox" name="weekday" value="SU"> Sun</label>
+              </fieldset>
+              <p>Recurrence is limited to one year.</p>
+            </div>
+          </fieldset>
+          <button class="organizer-submit-button" type="submit">Send event for review</button>
+          <p class="field-help">You can see the review status of your event below after submitting.</p>
+        </form>
+      </section>
+
+      <section>
+        <h2>Your event submissions</h2>
+        <div id="organizer-events" aria-live="polite"></div>
+      </section>
+      <section>
+        <h2>Your change requests</h2>
+        <div id="organizer-requests" aria-live="polite"></div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="edit-dialog">
+    <form id="edit-event-form" class="portal-form event-form">
+      <h2>Request an event change</h2>
+      <label>Event title <input name="title" maxlength="200" required></label>
+      <label>Description <textarea name="description" maxlength="5000" rows="4"></textarea></label>
+      <label>Start <input name="start_time" type="datetime-local" required></label>
+      <label>End <input name="end_time" type="datetime-local"></label>
+      <label>Location <input name="location" maxlength="300"></label>
+      <label>Category
+        <select name="category" required>
+          <option>Community</option><option>Arts</option><option>Family</option><option>Sports</option><option>Other</option>
+        </select>
+      </label>
+      <label>Community
+        <select name="community_slug"><option value="">Not specified</option></select>
+      </label>
+      <label>Event information link (optional) <input name="source_url" type="url" maxlength="2000"></label>
+      <fieldset>
+        <legend>Repeat schedule</legend>
+        <label>Frequency
+          <select name="frequency" class="recurrence-frequency">
+            <option value="">Does not repeat</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+          </select>
+        </label>
+        <div class="recurrence-fields" hidden>
+          <label>Repeat every <input name="interval" type="number" min="1" max="4" value="1"> interval(s)</label>
+          <label>Repeat until <input name="until" type="date"></label>
+          <fieldset class="weekday-fields">
+            <legend>Weekdays (weekly only)</legend>
+            <label><input type="checkbox" name="weekday" value="MO"> Mon</label>
+            <label><input type="checkbox" name="weekday" value="TU"> Tue</label>
+            <label><input type="checkbox" name="weekday" value="WE"> Wed</label>
+            <label><input type="checkbox" name="weekday" value="TH"> Thu</label>
+            <label><input type="checkbox" name="weekday" value="FR"> Fri</label>
+            <label><input type="checkbox" name="weekday" value="SA"> Sat</label>
+            <label><input type="checkbox" name="weekday" value="SU"> Sun</label>
+          </fieldset>
+        </div>
+      </fieldset>
+      <p id="edit-message" role="status" aria-live="polite"></p>
+      <button type="submit">Send change request</button>
+      <button id="close-edit-dialog" type="button">Close</button>
+    </form>
+  </dialog>
+  <script src="/js/organizer.js"></script>
+</body>
+</html>

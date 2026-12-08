@@ -12,17 +12,16 @@ Use Python 3.10+ from the repository root:
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python -m scraper.run
 python app.py
 ```
 
-Open `http://localhost:5000/review.html`, approve sample events, then verify them at `http://localhost:5000/`.
+Open `http://127.0.0.1:3000/review.html`, sign in with the local test password, and use **Run Collector Now**. The first live adapter consumes the Estevan Events iCalendar feed for local review only; obtain permission before republishing its content.
 
 ## 2. Understand the Python surface
 
 | Area | File | Responsibility |
 |---|---|---|
-| Web/API | `app.py` | Serves the frontend and implements the three documented API routes |
+| Web/API | `app.py` | Serves the frontend and implements the event, review, category, and community APIs |
 | Persistence | `db.py` | Opens SQLite, initializes the schema, and deduplicates events |
 | Pipeline | `scraper/run.py` | Runs each source, filters results, and saves pending events |
 | Quality | `scraper/filters.py` | Rejects incomplete, blocked, malformed, or past events |
@@ -39,15 +38,29 @@ The Python backend must match the shared API contract:
 
 The frontend must be able to use either backend through these routes without changing its request logic.
 
+The review queue lets reviewers assign or clear a community on pending events. Assignments are explicit; the backend does not infer a community from a venue or broad region.
+
 ## 3. Build in delivery order
 
 1. **Baseline demo:** keep the offline sample source working; use it for every demo and regression check.
 2. **Source agreement:** ask Discovery Estevan which official calendars, RSS feeds, or iCal feeds partners may provide. Prefer these over HTML scraping.
 3. **Source adapters:** add one source at a time by copying `_template.py`, documenting its terms/robots decision, and adding it to `SOURCES`.
-4. **Review workflow:** add reviewer authentication, edit-before-approve, rejection notes, and audit fields before any public deployment.
+4. **Review workflow:** replace the loopback-only demo password with production identity, and add edit-before-approve, rejection notes, and audit fields before any public deployment.
 5. **Data quality:** add timezone handling, date-range limits, duplicate tests, source health logging, and clear invalid-input responses.
 6. **Operations:** add environment-based configuration, production WSGI hosting, database backups, HTTPS, and error monitoring.
 7. **Partner pilot:** onboard two or three organizations, measure submission-to-publication time, correction rate, and monthly active visitors, then adjust the workflow.
+
+### Municipal source checks
+
+No additional town feed is enabled until both access rules and a usable event feed are verified:
+
+- [Carlyle](https://townofcarlyle.com/p/community-events) is the municipality's official calendar, but its event-data endpoint returned a server error during verification and its terms could not be confirmed.
+- [Weyburn](https://events.weyburn.ca/default/Index) returned 403; access and robots rules remain unverified.
+- [Oxbow](https://oxbow.ca/upcoming-events) is reachable, but its terms prohibit copying site content without permission.
+- [Arcola](https://www.townofarcola.ca/) links to a Google Calendar whose `robots.txt` disallows automated access.
+- The provincial municipal directory lists no official website for Bienfait or Carnduff.
+
+Recheck these sources after receiving permission or when the municipality provides an accessible public feed.
 
 ## 4. Partner-readiness gates
 

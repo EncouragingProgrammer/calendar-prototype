@@ -3,19 +3,107 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Review queue</title>
+  <title>Review queue | Discover Estevan</title>
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header>
-    <h1>Review queue</h1>
-    <nav><a href="/">Calendar</a> <a href="/review.html">Review queue</a></nav>
+  <header class="site-header">
+    <div class="brand-lockup">
+      <p class="eyebrow">Local event moderation</p>
+      <h1>Discover Estevan</h1>
+    </div>
+    <nav aria-label="Main navigation">
+      <a href="/">Explore events</a>
+      <a href="/organizer.html">Organizer portal</a>
+      <a href="/review.html" aria-current="page">Review queue</a>
+    </nav>
   </header>
-  <main>
-    <!-- TODO (Sprint 4): protect this page with a login so only reviewers can see it -->
-    <p>Scraped events wait here until a person checks them for accuracy and acceptability.</p>
-    <div id="queue"></div>
+  <main class="review-main">
+    <section class="review-hero" aria-labelledby="review-page-title">
+      <p class="eyebrow">A trusted local calendar</p>
+      <h2 id="review-page-title">Review, then share.</h2>
+      <p>Check event details and source information before they appear for the community.</p>
+    </section>
+    <section id="login-panel" class="card" aria-labelledby="reviewer-sign-in-title">
+      <h2 id="reviewer-sign-in-title">Reviewer sign in</h2>
+      <p>This review tool is limited to this computer.</p>
+      <form id="login-form">
+        <label for="review-password">Local review password</label>
+        <input id="review-password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+      </form>
+      <p id="login-message" role="status" aria-live="polite"></p>
+    </section>
+    <section id="review-panel" hidden>
+      <div class="card">
+        <p>Imported events stay pending until you review them.</p>
+        <button id="run-collector" type="button">Run Collector Now</button>
+        <button id="sign-out" type="button">Sign out</button>
+        <p id="collector-status" role="status" aria-live="polite"></p>
+      </div>
+      <section class="card map-curation" aria-labelledby="map-curation-title">
+        <h2 id="map-curation-title">Verify event map locations</h2>
+        <p>Choose an approved event and confirm its exact venue coordinates from a reliable source. Only saved, verified pins appear on the public map.</p>
+        <form id="map-location-form" class="portal-form">
+          <label for="map-location-event">Approved event
+            <select id="map-location-event" required>
+              <option value="">Select an event</option>
+            </select>
+          </label>
+          <div id="map-coordinate-fields" class="coordinate-fields" hidden>
+            <label for="map-latitude">Latitude
+              <input id="map-latitude" type="number" min="-90" max="90" step="any" inputmode="decimal" required>
+            </label>
+            <label for="map-longitude">Longitude
+              <input id="map-longitude" type="number" min="-180" max="180" step="any" inputmode="decimal" required>
+            </label>
+            <label class="verification-check">
+              <input id="map-location-confirm" type="checkbox" required>
+              I verified this exact location using a reliable source.
+            </label>
+            <div class="map-coordinate-actions">
+              <button class="approve" type="submit">Save verified pin</button>
+              <button id="remove-map-location" type="button">Remove pin</button>
+            </div>
+          </div>
+        </form>
+        <p id="map-location-status" role="status" aria-live="polite"></p>
+        <div id="approved-community-controls" class="approved-community-controls" hidden>
+          <h3>Assign this event to a community</h3>
+          <p>Choose a community only when the event’s source or organizer clearly identifies it. Leave it unassigned if that is unclear.</p>
+          <label for="approved-event-community">Community
+            <select id="approved-event-community">
+              <option value="">Not assigned</option>
+            </select>
+          </label>
+          <button id="save-approved-community" type="button">Save community</button>
+          <p id="approved-community-status" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+      <section class="filters" aria-label="Filter pending events">
+        <label>Search queue
+          <input id="review-search" type="search" placeholder="Title, description, or location">
+        </label>
+        <label>Category
+          <select id="review-category">
+            <option value="">All categories</option>
+          </select>
+        </label>
+        <p id="queue-status" role="status" aria-live="polite"></p>
+      </section>
+      <section class="card">
+        <h2>Organizer registrations</h2>
+        <p>Verify organizations before they can submit or manage events.</p>
+        <div id="organizer-applications" aria-live="polite"></div>
+      </section>
+      <section class="card">
+        <h2>Organizer change requests</h2>
+        <p>Approve or reject event edits and cancellation requests.</p>
+        <div id="organizer-change-requests" aria-live="polite"></div>
+      </section>
+      <div id="queue" aria-live="polite"></div>
+    </section>
   </main>
   <script src="/js/review.js"></script>
 </body>
