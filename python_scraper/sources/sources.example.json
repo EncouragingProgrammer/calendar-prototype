@@ -1,0 +1,319 @@
+{
+  "sources": [
+    {
+      "source_id": "estevan-arts-council",
+      "name": "Estevan Arts Council Events",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "tribe_json",
+      "feed_url": "https://estevanartscouncil.org/wp-json/tribe/events/v1/events?per_page=50",
+      "enabled": false,
+      "notes": "Verified public WordPress The Events Calendar REST API."
+    },
+    {
+      "source_id": "estevan-city",
+      "name": "City of Estevan Events",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "estevan_ca",
+      "feed_url": "https://estevan.ca",
+      "routes": [
+        "/events/",
+        "/news-room/",
+        "/ice-schedule/",
+        "/aquatic-schedule/",
+        "/fitness-schedule/"
+      ],
+      "enabled": false,
+      "notes": "Pattern 1 City of Estevan multi-route collector (events, news-room, ice/aquatic/fitness drop-in schedules)."
+    },
+    {
+      "source_id": "rm-estevan",
+      "name": "RM of Estevan No. 5",
+      "municipality": "RM of Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://rmestevan.ca/events/",
+      "enabled": false,
+      "notes": "Unreachable via standard TLS validation (certificate issuer chain incomplete)."
+    },
+    {
+      "source_id": "estevan-ex",
+      "name": "Estevan Exhibition Association",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://estevanex.com/events/",
+      "enabled": false,
+      "notes": "Returned HTTP 404 / timeout when probed."
+    },
+    {
+      "source_id": "tourism-estevan",
+      "name": "Tourism Estevan Events",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://tourismestevan.ca/events/",
+      "enabled": false,
+      "notes": "Runs universal 3-layer HTML extraction (JSON-LD/.ics, HTML widgets/cards, and plain-text upcoming lines)."
+    },
+    {
+      "source_id": "weyburn-tourism",
+      "name": "Weyburn Tourism Events",
+      "municipality": "Weyburn",
+      "license_type": "open_municipal_feed",
+      "format": "tribe_json",
+      "feed_url": "https://weyburntourism.com/wp-json/tribe/events/v1/events?per_page=50",
+      "enabled": false,
+      "notes": "Verified public WordPress The Events Calendar REST API."
+    },
+    {
+      "source_id": "weyburn-city",
+      "name": "City of Weyburn Events",
+      "municipality": "Weyburn",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://weyburn.ca/events/",
+      "enabled": false,
+      "notes": "Returned HTTP 404 when probed; check municipal site map for updated event feed path."
+    },
+    {
+      "source_id": "bienfait-prairie-town",
+      "name": "Town of Bienfait Events",
+      "municipality": "Bienfait",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://bienfait.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "macoun-prairie-town",
+      "name": "Village of Macoun Events",
+      "municipality": "Macoun",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://macoun.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "ocean-man-first-nation",
+      "name": "Ocean Man First Nation Community Events",
+      "municipality": "Ocean Man First Nation",
+      "license_type": "written_partner_agreement",
+      "format": "auto",
+      "feed_url": "https://oceanman1990.com/events/",
+      "enabled": false,
+      "notes": "Requires partner feed confirmation; HTML currently exposes no .ics or JSON-LD Event blocks."
+    },
+    {
+      "source_id": "lampman-prairie-town",
+      "name": "Town of Lampman Events",
+      "municipality": "Lampman",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://lampman.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "midale-prairie-town",
+      "name": "Town of Midale Events",
+      "municipality": "Midale",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://midale.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "torquay-prairie-town",
+      "name": "Village of Torquay Events",
+      "municipality": "Torquay",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://torquay.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "benson-prairie-town",
+      "name": "RM of Benson Events",
+      "municipality": "Benson",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://benson.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "oxbow-prairie-town",
+      "name": "Town of Oxbow Events",
+      "municipality": "Oxbow",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://oxbow.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "alameda-prairie-town",
+      "name": "Town of Alameda Events",
+      "municipality": "Alameda",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://alameda.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "carnduff-prairie-town",
+      "name": "Town of Carnduff Events",
+      "municipality": "Carnduff",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://carnduff.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "stoughton-prairie-town",
+      "name": "Town of Stoughton Events",
+      "municipality": "Stoughton",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://stoughton.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "carlyle-prairie-town",
+      "name": "Town of Carlyle Events",
+      "municipality": "Carlyle",
+      "license_type": "open_municipal_feed",
+      "format": "ics",
+      "feed_url": "https://carlyle.prairie.town/events.ics",
+      "enabled": false,
+      "notes": "Verified RFC 5545 .ics municipal feed (HTTP 200)."
+    },
+    {
+      "source_id": "southeast-regional-library",
+      "name": "Southeast Regional Library Events",
+      "municipality": "",
+      "license_type": "open_municipal_feed",
+      "format": "pdf_schedule",
+      "feed_url": "https://www.southeastlibrary.ca/events",
+      "enabled": false,
+      "notes": "Pattern 3 monthly PDF schedule extractor for Southeast Regional Library branch calendars."
+    },
+    {
+      "source_id": "estevan-public-library",
+      "name": "Estevan Public Library",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "library_pdf",
+      "feed_url": "https://southeastlibrary.ca/branch/327",
+      "enabled": false,
+      "notes": "Estevan Public Library monthly Program Calendar PDF & HTML fallback collector; discoverestevan.com remains policy-blocked."
+    },
+    {
+      "source_id": "estevan-pool-rinks-activenet",
+      "name": "Estevan Pool & Rinks",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "activenet",
+      "feed_url": "https://anc.ca.apm.activecommunities.com/estevan/calendars?defaultCalendarId=1&displayType=0&locationId=9",
+      "enabled": false,
+      "notes": "City of Estevan ActiveNet collector for Access Communications Aquatic Centre, Estevan Leisure Centre, Affinity Place, and Power Dodge Arena (public drop-in sessions only)."
+    },
+    {
+      "source_id": "estevan-regional-community",
+      "name": "Estevan/Regional Legions & Community",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "community_regional",
+      "feed_url": "https://tourismestevan.ca/events/",
+      "extra_feed_urls": [
+        "https://bienfait.prairie.town/events.ics",
+        "https://macoun.prairie.town/events.ics",
+        "https://benson.prairie.town/events.ics",
+        "https://lampman.prairie.town/events.ics",
+        "https://midale.prairie.town/events.ics"
+      ],
+      "enabled": false,
+      "notes": "Collector for Estevan/Bienfait Legions, local churches, museums, and surrounding villages via permitted public feeds; estevan.gwevents.ca and discoverestevan.com remain strictly blocked by DENIED_DOMAINS."
+    },
+    {
+      "source_id": "estevan-leisure-aquatics",
+      "name": "Access Communications Aquatic Centre & Estevan Leisure Centre",
+      "municipality": "Estevan",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://estevan.ca/recreation/",
+      "enabled": false,
+      "notes": "Authorized City of Estevan aquatics/leisure schedule template; enable once structured feed is verified."
+    },
+    {
+      "source_id": "weyburn-leisure-aquatics",
+      "name": "Weyburn Leisure Centre & Credit Union Spark Centre",
+      "municipality": "Weyburn",
+      "license_type": "open_municipal_feed",
+      "format": "auto",
+      "feed_url": "https://weyburn.ca/recreation/",
+      "enabled": false,
+      "notes": "Authorized City of Weyburn leisure & aquatics schedule template."
+    },
+    {
+      "source_id": "pheasant-rump-nakota-fn",
+      "name": "Pheasant Rump Nakota First Nation Events",
+      "municipality": "Pheasant Rump Nakota First Nation",
+      "license_type": "written_partner_agreement",
+      "format": "auto",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Regional First Nation slot near Kisbey/Arcola; add authorized .ics/JSON-LD feed URL when partner agreement is active."
+    },
+    {
+      "source_id": "white-bear-first-nations",
+      "name": "White Bear First Nations Community Events",
+      "municipality": "White Bear First Nations",
+      "license_type": "written_partner_agreement",
+      "format": "auto",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Regional First Nation slot near Carlyle/White Bear Lake; add authorized .ics/JSON-LD feed URL when partner agreement is active."
+    },
+    {
+      "source_id": "se-sk-faith-community",
+      "name": "Southeast SK Faith & Interfaith Public Events",
+      "municipality": "Estevan",
+      "license_type": "written_partner_agreement",
+      "format": "ics_feed",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Pattern 4 plug-and-play inbound .ics slot for local Legions, churches across denominations, Islamic centre/masjid, and community groups."
+    },
+    {
+      "source_id": "estevan-bruins-sjhl",
+      "name": "Estevan Bruins / SJHL Schedule API",
+      "municipality": "Estevan",
+      "license_type": "written_partner_agreement",
+      "format": "schedule_api",
+      "provider": "hockeytech",
+      "feed_url": "",
+      "enabled": false,
+      "notes": "Pattern 1 reusable SJHL/HockeyTech JSON schedule slot; routes Affinity Place home games to Estevan Sports."
+    },
+    {
+      "source_id": "explore-se-sask-hub",
+      "name": "Explore SE Sask & South East District Hub",
+      "municipality": "",
+      "license_type": "open_municipal_feed",
+      "format": "regional_hub",
+      "feed_url": "https://tourismestevan.ca/events/",
+      "enabled": false,
+      "notes": "Pattern 2 multi-town regional hub template routing events via python_scraper/venues.py to Estevan, Carlyle, Macoun, and First Nations."
+    }
+  ]
+}

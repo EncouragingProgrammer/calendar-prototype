@@ -3,20 +3,221 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Review queue</title>
+  <title>Admin Dashboard — Community Calendar</title>
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to admin queue</a>
   <header>
-    <h1>Review queue</h1>
-    <nav><a href="/">Calendar</a> <a href="/review.html">Review queue</a></nav>
+    <div class="header-brand">
+      <h1>Admin Dashboard</h1>
+      <p class="header-subtitle">Southeast Saskatchewan</p>
+    </div>
+    <nav aria-label="Primary">
+      <a href="/">Public Calendar</a>
+      <a href="/submit.html">Submit Event</a>
+      <a href="/review.html" aria-current="page">Admin Queue</a>
+    </nav>
   </header>
-  <main>
-    <!-- TODO (Sprint 4): protect this page with a login so only reviewers can see it -->
-    <p>Scraped events wait here until a person checks them for accuracy and acceptability.</p>
-    <div id="queue"></div>
+  <main id="main-content" tabindex="-1">
+    <p>Run <strong>Run Collector Now</strong> to fetch configured community feeds, review incoming events before publishing them to the public calendar, or inspect archived cold storage.</p>
+
+    <p id="admin-status" role="status" aria-live="polite"></p>
+    <section id="collector-live-panel" class="collector-live-panel" aria-label="Collector run progress" hidden>
+      <div class="collector-live-header">
+        <div class="collector-live-heading">
+          <strong id="collector-live-stage">Starting collector...</strong>
+          <span id="collector-live-counts" class="meta">Preparing feeds</span>
+        </div>
+        <div class="collector-live-meta">
+          <span id="collector-live-elapsed" class="collector-elapsed meta">Elapsed 0s</span>
+          <button type="button" id="collector-terminal-toggle" class="btn-secondary collector-terminal-toggle" aria-expanded="false" aria-controls="collector-terminal-log">Show log</button>
+          <button type="button" id="collector-panel-dismiss" class="btn-secondary" hidden>Dismiss</button>
+        </div>
+      </div>
+      <progress id="collector-progress-bar" class="collector-progress-bar" max="100"></progress>
+      <p id="collector-live-detail" class="collector-live-detail meta"></p>
+      <pre id="collector-terminal-log" class="collector-terminal-log" role="log" aria-live="off" aria-label="Collector terminal output" hidden></pre>
+    </section>
+    <div id="collector-sources" class="collector-sources" aria-live="polite" hidden></div>
+    <div id="undo-toast" class="undo-toast" role="status" aria-live="polite" hidden>
+      <span id="undo-toast-message"></span>
+      <div class="undo-toast-actions">
+        <button type="button" id="undo-action-btn">Undo</button>
+        <button type="button" id="undo-dismiss-btn" class="btn-secondary">Dismiss</button>
+      </div>
+    </div>
+    <form id="login-form"><label>Reviewer password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit" class="btn-primary">Sign in</button></form>
+    <div id="admin-controls" hidden>
+      <div class="admin-toolbar">
+        <div class="admin-filter-tabs" role="group" aria-label="Moderation status queues">
+          <button type="button" data-filter="pending">Pending Review <span class="tab-count" data-count-for="pending">0</span></button>
+          <button type="button" data-filter="approved">Live Approved <span class="tab-count" data-count-for="approved">0</span></button>
+          <button type="button" data-filter="rejected">Rejected <span class="tab-count" data-count-for="rejected">0</span></button>
+          <button type="button" data-filter="filtered">Filtered <span class="tab-count" data-count-for="filtered">0</span></button>
+          <button type="button" data-filter="archived">Cold Storage <span class="tab-count" data-count-for="archived">0</span></button>
+        </div>
+        <div class="admin-toolbar-actions">
+          <button type="button" id="run-collector-btn" class="collector-run-btn">
+            <span class="collector-matrix-bg" aria-hidden="true"></span>
+            <span class="collector-btn-label">Run Collector Now</span>
+          </button>
+          <button type="button" id="reclassify-unlocked-btn">Re-classify Unlocked</button>
+          <button type="button" id="archive-past-btn">Archive Past Events</button>
+          <a id="download-backup-btn" class="btn-secondary" href="/api/admin/backup" download>Download DB Backup</a>
+          <button id="logout" type="button">Sign out</button>
+        </div>
+      </div>
+
+      <div class="admin-queue-filters">
+        <label class="admin-filter-field" for="admin-search">
+          <span class="filter-label">Search queue</span>
+          <input id="admin-search" type="search" placeholder="Filter by title, venue, or source" autocomplete="off" />
+        </label>
+        <label class="admin-filter-field" for="admin-town">
+          <span class="filter-label">Town</span>
+          <select id="admin-town">
+            <option value="">All Towns</option>
+            <option value="Estevan">Estevan</option>
+            <option value="RM of Estevan">RM of Estevan</option>
+            <option value="Weyburn">Weyburn</option>
+            <option value="Bienfait">Bienfait</option>
+            <option value="Macoun">Macoun</option>
+            <option value="Ocean Man First Nation">Ocean Man First Nation</option>
+            <option value="Pheasant Rump Nakota First Nation">Pheasant Rump Nakota First Nation</option>
+            <option value="White Bear First Nations">White Bear First Nations</option>
+            <option value="Lampman">Lampman</option>
+            <option value="Midale">Midale</option>
+            <option value="Torquay">Torquay</option>
+            <option value="Benson">Benson</option>
+            <option value="Oxbow">Oxbow</option>
+            <option value="Alameda">Alameda</option>
+            <option value="Carnduff">Carnduff</option>
+            <option value="Stoughton">Stoughton</option>
+            <option value="Carlyle">Carlyle</option>
+            <option value="Online">Online</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="admin-bulk-bar">
+        <label class="bulk-select-all" for="select-all-events">
+          <input type="checkbox" id="select-all-events" />
+          <span>Select All</span>
+        </label>
+        <span id="selected-count" class="meta">0 selected</span>
+        <div class="admin-bulk-actions">
+          <button type="button" id="bulk-approve-btn" class="approve" disabled>Approve Selected</button>
+          <button type="button" id="bulk-archive-btn" disabled>Archive Selected</button>
+        </div>
+      </div>
+
+      <div id="queue"></div>
+      <h2>Source changes</h2>
+      <div id="imports"></div>
+      <details id="import-history-details"><summary>Import history</summary><div id="scrape-runs" class="scrape-runs-list"></div></details>
+    </div>
+
+    <dialog id="edit-dialog">
+      <form id="edit-form" method="dialog">
+        <h2>Edit Event Details</h2><p id="edit-status" role="status"></p>
+        <input type="hidden" name="id" />
+
+        <label>Title *
+          <input type="text" name="title" required />
+        </label>
+        <label>Start Date & Time *
+          <input type="datetime-local" name="start_time" required />
+        </label>
+        <label>End Date & Time (Optional)
+          <input type="datetime-local" name="end_time" />
+        </label>
+        <label>Category
+          <select name="category">
+            <option value="Community">Community</option>
+            <option value="Arts">Arts</option>
+            <option value="Family">Family</option>
+            <option value="Sports">Sports</option>
+          </select>
+        </label>
+        <label>Venue / Location
+          <input type="text" name="location" />
+        </label>
+        <label>Town / Municipality
+          <select name="municipality">
+            <option value="">Unspecified</option>
+            <option value="Estevan">Estevan</option>
+            <option value="RM of Estevan">RM of Estevan</option>
+            <option value="Weyburn">Weyburn</option>
+            <option value="Bienfait">Bienfait</option>
+            <option value="Macoun">Macoun</option>
+            <option value="Ocean Man First Nation">Ocean Man First Nation</option>
+            <option value="Pheasant Rump Nakota First Nation">Pheasant Rump Nakota First Nation</option>
+            <option value="White Bear First Nations">White Bear First Nations</option>
+            <option value="Lampman">Lampman</option>
+            <option value="Midale">Midale</option>
+            <option value="Torquay">Torquay</option>
+            <option value="Benson">Benson</option>
+            <option value="Oxbow">Oxbow</option>
+            <option value="Alameda">Alameda</option>
+            <option value="Carnduff">Carnduff</option>
+            <option value="Stoughton">Stoughton</option>
+            <option value="Carlyle">Carlyle</option>
+            <option value="Online">Online</option>
+          </select>
+        </label>
+        <label>Attendance Format
+          <select name="attendance_mode">
+            <option value="offline">In-person</option>
+            <option value="online">Online</option>
+            <option value="mixed">Hybrid (In-person + Online)</option>
+          </select>
+        </label>
+        <label>Online Event Link (URL)
+          <input type="url" name="virtual_url" />
+        </label>
+        <label>Event Status
+          <select name="event_status">
+            <option value="scheduled">Scheduled</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="postponed">Postponed</option>
+            <option value="rescheduled">Rescheduled</option>
+          </select>
+        </label>
+        <label>Recurrence Rule (RFC 5545 RRULE)
+          <input type="text" name="rrule" placeholder="e.g. FREQ=WEEKLY;BYDAY=TU;COUNT=8" />
+        </label>
+        <label>Street Address
+          <input type="text" name="address" />
+        </label>
+        <label>Description
+          <textarea name="description" rows="3"></textarea>
+        </label>
+        <label>Organizer Name (Optional)
+          <input type="text" name="contact_name" />
+        </label>
+        <label>Contact Phone (Optional)
+          <input type="tel" name="contact_phone" />
+        </label>
+        <label>Contact Email (Optional)
+          <input type="email" name="contact_email" />
+        </label>
+        <label>Photo URL (Optional)
+          <input type="text" name="photo_url" />
+        </label>
+
+        <div class="edit-dialog-actions">
+          <button type="submit" class="btn-primary">Save Changes</button>
+          <button type="button" id="cancel-edit">Cancel</button>
+        </div>
+      </form>
+    </dialog>
   </main>
+  <script src="/js/dates.js"></script>
+  <script src="/js/maps.js"></script>
+  <script src="/js/linkify.js"></script>
+  <script src="/js/collectorPanel.js"></script>
   <script src="/js/review.js"></script>
 </body>
 </html>
